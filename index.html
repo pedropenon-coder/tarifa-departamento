@@ -428,6 +428,23 @@ $("saveBtn").disabled=false;
 
 async function showSession(session){
 
+  isAdmin = !!session &&
+    (session.user.email || "").toLowerCase() === ADMIN_EMAIL;
+
+  $("loginBox").classList.add("hidden");
+  $("app").classList.remove("hidden");
+
+  $("logout").classList.toggle("hidden", !isAdmin);
+
+  $("who").textContent = isAdmin
+    ? "Administrador: " + session.user.email
+    : "Consulta pública";
+
+  $("addBtn").classList.toggle("hidden", !isAdmin);
+
+  await load();
+}
+
 isAdmin=!!session &&
 (session.user.email||"").toLowerCase()===ADMIN_EMAIL;
 
@@ -443,19 +460,6 @@ $("who").textContent=isAdmin
 $("addBtn").classList.toggle("hidden",!isAdmin);
 
 await load();
-
-}
-
-}else{
-
-$("loginBox").classList.remove("hidden");
-$("app").classList.add("hidden");
-$("logout").classList.add("hidden");
-
-$("who").textContent="";
-isAdmin=false;
-
-}
 
 }
 
