@@ -70,7 +70,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 
 <main>
 
-<section id="loginBox" class="panel login">
+<section id="loginBox" class="panel login hidden">
 <h1>Acceso a la tarifa</h1>
 <p class="sub">Introduce tu correo y contraseña autorizados.</p>
 
@@ -90,7 +90,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 </div>
 </section>
 
-<section id="app" class="hidden">
+<section id="app">
 
 <div class="panel">
 <h1>Catálogo de artículos</h1>
@@ -428,19 +428,23 @@ $("saveBtn").disabled=false;
 
 async function showSession(session){
 
-if(session){
-
-isAdmin=(session.user.email||"").toLowerCase()===ADMIN_EMAIL;
+isAdmin=!!session &&
+(session.user.email||"").toLowerCase()===ADMIN_EMAIL;
 
 $("loginBox").classList.add("hidden");
 $("app").classList.remove("hidden");
-$("logout").classList.remove("hidden");
 
-$("who").textContent=session.user.email;
+$("logout").classList.toggle("hidden",!isAdmin);
+
+$("who").textContent=isAdmin
+? "Administrador: "+session.user.email
+: "Consulta pública";
 
 $("addBtn").classList.toggle("hidden",!isAdmin);
 
 await load();
+
+}
 
 }else{
 
@@ -487,6 +491,16 @@ $(id).addEventListener(id==="q"?"input":"change",render)
 );
 
 (async()=>{
+
+const {data}=await db.auth.getSession();
+
+await showSession(data.session);
+
+db.auth.onAuthStateChange((_e,s)=>{
+showSession(s);
+});
+
+})();
 
 if(SUPABASE_URL.startsWith("PEGA_")){
 $("loginMsg").textContent="Falta configurar la conexión de Supabase en index.html";
