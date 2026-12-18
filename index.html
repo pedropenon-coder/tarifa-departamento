@@ -53,16 +53,18 @@ header{padding:14px 18px}
 main{padding:0 12px;margin:16px auto}
 h1{font-size:23px}
 }
-@media print{
-  body{background:#fff!important}
-  body *{visibility:hidden!important}
-  #printArea,#printArea *{visibility:visible!important}
-  #printArea{display:block!important;position:absolute;left:0;top:0;width:100%;padding:12px}
-  .print-table{width:100%;border-collapse:collapse;font-size:10px}
-  .print-table th,.print-table td{border:1px solid #bbb;padding:5px;text-align:left;vertical-align:top}
-  .print-table th{background:#edf1f8!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  .print-title{font-size:20px;margin:0 0 5px}
-  .print-sub{font-size:11px;color:#555;margin:0 0 14px}
+.print-photo{
+width:76px;
+height:62px;
+object-fit:contain;
+display:block;
+margin:auto;
+}
+
+.print-photo-cell{
+text-align:center!important;
+width:84px;
+}
   @page{size:A4 landscape;margin:12mm}
 }
 </style>
@@ -233,13 +235,30 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 
 function photoUrl(r){
 
-if(r.imagen && r.imagen.trim() !== ""){
-return r.imagen.trim();
-}
-
 if(r.imagen_storage_path){
 return db.storage.from(BUCKET)
 .getPublicUrl(r.imagen_storage_path).data.publicUrl;
+}
+
+if(r.imagen && r.imagen.trim() !== ""){
+
+const original=r.imagen.trim();
+
+if(original.includes("sharepoint.com")){
+try{
+const filename=decodeURIComponent(
+new URL(original).pathname.split("/").pop()
+);
+
+return db.storage.from(BUCKET)
+.getPublicUrl(filename).data.publicUrl;
+
+}catch(error){
+return "";
+}
+}
+
+return original;
 }
 
 return "";
@@ -359,7 +378,11 @@ ${isAdmin
 }
 
 function openModal(r){
-
+  
+if(!isAdmin){
+alert("Solo el administrador puede crear o modificar artículos.");
+return;
+}
 editing=r||null;
 
 $("modalTitle").textContent=r?"Editar artículo":"Nuevo artículo";
@@ -395,6 +418,10 @@ if(r)openModal(r);
 
 async function save(){
 
+if(!isAdmin){
+alert("Solo el administrador puede guardar cambios.");
+return;
+}
 $("saveBtn").disabled=true;
 $("saveMsg").textContent="Guardando…";
 
@@ -454,8 +481,7 @@ $("saveBtn").disabled=false;
 
 }
 
-
-function printSelectedTariff(){
+async function printSelectedTariff(){
 
 const selected=getFilteredRows();
 
@@ -465,6 +491,7 @@ return;
 }
 
 const columns=[
+["Fotografía","foto"],
 ["Enseña","ense_a"],
 ["Descripción","descripci_n"],
 ["Ref. IM","ref_im"],
@@ -483,17 +510,58 @@ const date=new Date().toLocaleDateString("es-ES");
 $("printArea").innerHTML=`
 <h1 class="print-title">TARIFA DEPARTAMENTO</h1>
 <p class="print-sub">Tarifa seleccionada · ${date} · ${selected.length} artículos</p>
+
 <table class="print-table">
-<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join("")}</tr></thead>
-<tbody>${selected.map(r=>`<tr>${columns.map(c=>{
+<thead>
+<tr>${columns.map(c=>`<th>${c[0]}</th>`).join("")}</tr>
+</thead>
+
+<tbody>
+${selected.map(r=>`
+<tr>
+${columns.map(c=>{
+
+if(c[1]==="foto"){
+const img=photoUrl(r);
+
+return `<td class="print-photo-cell">
+${img?`<img class="print-photo" src="${safe(img)}">`:"—"}
+</td>`;
+}
+
 const value=r[c[1]];
-return `<td>${c[1]==="c1_im"||c[1]==="pvp"?esc(value===null||value===""?"—":Number(value).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" €"):esc(value)}</td>`;
-}).join("")}</tr>`).join("")}</tbody>
-</table>`;
+
+return `<td>${
+c[1]==="c1_im"||c[1]==="pvp"
+?esc(value===null||value===""?"—":Number(value).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" €")
+:esc(value)
+}</td>`;
+
+}).join("")}
+</tr>
+`).join("")}
+</tbody>
+</table>
+`;
 
 $("printArea").classList.remove("hidden");
+
+const images=[...$("printArea").querySelectorAll("img")];
+
+await Promise.all(images.map(img=>new Promise(resolve=>{
+if(img.complete){
+resolve();
+}else{
+img.onload=resolve;
+img.onerror=resolve;
+setTimeout(resolve,5000);
+}
+})));
+
 window.print();
+
 $("printArea").classList.add("hidden");
+
 }
 
 function exportSelectedExcel(){
