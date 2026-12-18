@@ -691,207 +691,37 @@ async function printSelectedTariff(){
 }
 
 
-async function exportSelectedExcel(){
+function exportSelectedExcel(){
 
-    const selected = getFilteredRows();
+  if(!window.XLSX){
+    alert("No se ha podido cargar el módulo Excel.");
+    return;
+  }
 
-    if(!selected.length){
-        alert("No hay artículos seleccionados para exportar.");
-        return;
-    }
+  const selected=getFilteredRows();
 
-    if(!window.ExcelJS){
-        alert("No se ha podido cargar el módulo Excel.");
-        return;
-    }
+  if(!selected.length){
+    alert("No hay artículos seleccionados para exportar.");
+    return;
+  }
 
-    const button = $("exportExcelBtn");
-    button.disabled = true;
+  // Excluir únicamente los campos de fotografía
+  const excelRows=selected.map(r=>{
+    const row={...r};
+    delete row.imagen;
+    delete row.imagen_storage_path;
+    return row;
+  });
 
-    try {
+  const ws=XLSX.utils.json_to_sheet(excelRows);
+  const wb=XLSX.utils.book_new();
 
-        const workbook = new ExcelJS.Workbook();
-        workbook.creator = "Tarifa departamento";
+  XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
 
-        const sheet = workbook.addWorksheet("Tarifa");
+  const today=new Date().toISOString().slice(0,10);
 
-        const keys = Object.keys(selected[0]);
-
-        sheet.columns = [
-            {header:"Fotografía",key:"foto",width:13},
-            ...keys.map(k => ({
-                header:k,
-                key:k,
-                width:20
-            }))
-        ];
-
-        const header = sheet.getRow(1);
-        header.height = 25;
-
-        header.eachCell(cell => {
-            cell.font = {
-                bold:true,
-                color:{argb:"FFFFFFFF"}
-            };
-
-            cell.fill = {
-                type:"pattern",
-                pattern:"solid",
-                fgColor:{argb:"FF2457D6"}
-            };
-
-            cell.alignment = {
-                vertical:"middle",
-                horizontal:"center"
-            };
-        });
-
-        for(let i = 0; i < selected.length; i++){
-
-            const r = selected[i];
-
-            const values = {};
-
-            keys.forEach(k => {
-                values[k] = r[k] ?? "";
-            });
-
-            const row = sheet.addRow({
-                foto:"",
-                ...values
-            });
-
-            row.height = 48;
-
-            row.alignment = {
-                vertical:"middle"
-            };
-
-            const url = photoUrl(r);
-
-            if(!url) continue;
-
-            try {
-
-                const response = await fetch(url);
-
-                if(!response.ok) continue;
-
-                const blob = await response.blob();
-
-                let base64;
-                let extension;
-
-                if(blob.type.includes("png") ||
-                   blob.type.includes("jpeg") ||
-                   blob.type.includes("jpg")){
-
-                    const reader = new FileReader();
-
-                    base64 = await new Promise((resolve,reject) => {
-
-                        reader.onload = () => {
-                            resolve(reader.result.split(",")[1]);
-                        };
-
-                        reader.onerror = reject;
-
-                        reader.readAsDataURL(blob);
-
-                    });
-
-                    extension = blob.type.includes("png") ? "png" : "jpeg";
-
-                } else {
-
-                    const bitmap = await createImageBitmap(blob);
-
-                    const canvas = document.createElement("canvas");
-
-                    canvas.width = bitmap.width;
-                    canvas.height = bitmap.height;
-
-                    canvas.getContext("2d").drawImage(bitmap,0,0);
-
-                    const data = canvas.toDataURL("image/png");
-
-                    base64 = data.split(",")[1];
-                    extension = "png";
-
-                    bitmap.close();
-                }
-
-                const imageId = workbook.addImage({
-                    base64,
-                    extension
-                });
-
-                sheet.addImage(imageId,{
-                    tl:{col:0,row:i+1},
-                    ext:{width:65,height:42},
-                    editAs:"oneCell"
-                });
-
-            } catch(error) {
-
-                console.log(
-                    "No se pudo insertar la fotografía:",
-                    r.id,
-                    error
-                );
-
-            }
-        }
-
-        sheet.views = [{
-            state:"frozen",
-            ySplit:1
-        }];
-
-        const lastColumn = sheet.columnCount;
-        const lastColumnLetter = sheet.getColumn(lastColumn).letter;
-
-        sheet.autoFilter = `A1:${lastColumnLetter}1`;
-
-        const buffer = await workbook.xlsx.writeBuffer();
-
-        const blob = new Blob(
-            [buffer],
-            {
-                type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            }
-        );
-
-        const link = document.createElement("a");
-
-        const today = new Date().toISOString().slice(0,10);
-
-        const downloadUrl = URL.createObjectURL(blob);
-
-        link.href = downloadUrl;
-        link.download = `Tarifa_departamento_${today}.xlsx`;
-
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-
-        setTimeout(() => URL.revokeObjectURL(downloadUrl),1000);
-
-    } catch(error) {
-
-        console.error(error);
-
-        alert("Error al crear el Excel: " + error.message);
-
-    } finally {
-
-        button.disabled = false;
-
-    }
-
+  XLSX.writeFile(wb,`Tarifa_departamento_${today}.xlsx`);
 }
-
 async function importModifiedExcel(file){
 
 if(!isAdmin){
