@@ -485,7 +485,7 @@ EAN: ${safe(r.ean||"—")}
 </div>
 
 ${isAdmin
-? `<div class="cardfoot">
+? `<div class="cardfoot" style="display:flex; justify-content:flex-end; gap:8px;">
 <button class="secondary" onclick="editRow(${Number(r.id)})">Editar artículo</button>
 <button class="secondary" onclick="deleteRow(${Number(r.id)})">Eliminar artículo</button>
 </div>`
