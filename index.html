@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Tarifa del departamento</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
 <style>
 :root{--ink:#17243a;--muted:#69778d;--line:#e4e9f0;--blue:#2457d6;--bg:#f4f6fa}
@@ -51,6 +52,18 @@ header{padding:14px 18px}
 .grid,.toolbar,.formgrid{grid-template-columns:1fr}
 main{padding:0 12px;margin:16px auto}
 h1{font-size:23px}
+}
+@media print{
+  body{background:#fff!important}
+  body *{visibility:hidden!important}
+  #printArea,#printArea *{visibility:visible!important}
+  #printArea{display:block!important;position:absolute;left:0;top:0;width:100%;padding:12px}
+  .print-table{width:100%;border-collapse:collapse;font-size:10px}
+  .print-table th,.print-table td{border:1px solid #bbb;padding:5px;text-align:left;vertical-align:top}
+  .print-table th{background:#edf1f8!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .print-title{font-size:20px;margin:0 0 5px}
+  .print-sub{font-size:11px;color:#555;margin:0 0 14px}
+  @page{size:A4 landscape;margin:12mm}
 }
 </style>
 </head>
@@ -131,6 +144,10 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <span id="count" class="status">Cargando artículos…</span>
 <button id="addBtn" class="hidden">+ Nuevo artículo</button>
 <button id="refresh" class="secondary">Actualizar</button>
+<button id="printBtn" class="secondary">Imprimir / Crear PDF</button>
+<button id="exportExcelBtn" class="secondary">Descargar tarifa en Excel</button>
+<button id="importExcelBtn" class="hidden">Subir Excel modificado</button>
+<input id="excelFile" type="file" accept=".xlsx,.xls" class="hidden">
 </div>
 </div>
 
@@ -138,6 +155,8 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 
 </section>
 </main>
+
+<div id="printArea" class="hidden"></div>
 
 <div id="editModal" class="modal hidden">
 <div class="dialog">
@@ -212,48 +231,18 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 }[c]));
 }
 
-/* CORRECCIÓN: FOTOGRAFÍAS DE SUPABASE */
-
 function photoUrl(r){
 
-// Si el artículo ya tiene una ruta de Supabase, usamos esa imagen.
+if(r.imagen && r.imagen.trim() !== ""){
+return r.imagen.trim();
+}
+
 if(r.imagen_storage_path){
 return db.storage.from(BUCKET)
 .getPublicUrl(r.imagen_storage_path).data.publicUrl;
 }
 
-// Las imágenes antiguas estaban enlazadas desde SharePoint.
-// Ahora están en la raíz del bucket con el mismo nombre de archivo.
-if(r.imagen && r.imagen.trim() !== ""){
-
-const original=r.imagen.trim();
-
-try{
-
-const url=new URL(original);
-
-// Convertimos los enlaces antiguos de SharePoint a Supabase.
-if(url.hostname.toLowerCase().includes("sharepoint.com")){
-
-const filename=decodeURIComponent(url.pathname.split("/").pop());
-
-if(filename){
-return db.storage.from(BUCKET)
-.getPublicUrl(filename).data.publicUrl;
-}
-
-}
-
-}catch(error){
-// Si no es una URL válida, mantenemos el valor original.
-}
-
-return original;
-
-}
-
 return "";
-
 }
 
 async function load(){
@@ -275,7 +264,6 @@ rows=data||[];
 
 fillFilters();
 render();
-
 }
 
 function fillFilters(){
@@ -296,19 +284,17 @@ el.innerHTML='<option value="">Todas</option>'+
 vals.map(v=>`<option value="${safe(v)}">${safe(v)}</option>`).join("");
 
 el.value=old;
-
+}
 }
 
-}
-
-function render(){
+function getFilteredRows(){
 
 const q=$("q").value.toLocaleLowerCase("es");
 const en=$("ense").value;
 const fa=$("fam").value;
 const st=$("estado").value;
 
-const filtered=rows.filter(r=>
+return rows.filter(r=>
 (!q||[
 "descripci_n","ref_im","ref_lm","ean","familia","color","gama"
 ].some(k=>String(r[k]??"").toLocaleLowerCase("es").includes(q)))
@@ -316,6 +302,12 @@ const filtered=rows.filter(r=>
 &&(!fa||r.familia===fa)
 &&(!st||r.activo_baja===st)
 );
+
+}
+
+function render(){
+
+const filtered=getFilteredRows();
 
 $("count").textContent=
 `${filtered.length.toLocaleString("es-ES")} artículos`;
@@ -448,26 +440,144 @@ const result=editing
 : await db.from("tarifa_articulos").insert(obj);
 
 if(result.error){
-
 $("saveMsg").textContent=result.error.message;
-
 }else{
-
 $("editModal").classList.add("hidden");
 await load();
-
 }
 
 }catch(error){
-
 $("saveMsg").textContent=error.message||"Error al guardar.";
-
 }finally{
-
 $("saveBtn").disabled=false;
+}
 
 }
 
+
+function printSelectedTariff(){
+
+const selected=getFilteredRows();
+
+if(!selected.length){
+alert("No hay artículos seleccionados para imprimir.");
+return;
+}
+
+const columns=[
+["Enseña","ense_a"],
+["Descripción","descripci_n"],
+["Ref. IM","ref_im"],
+["Ref. LM","ref_lm"],
+["Familia","familia"],
+["Color","color"],
+["EAN","ean"],
+["C1 IM","c1_im"],
+["PVP","pvp"],
+["Estado","activo_baja"]
+];
+
+const esc=v=>safe(v===null||v===undefined||v===""?"—":v);
+const date=new Date().toLocaleDateString("es-ES");
+
+$("printArea").innerHTML=`
+<h1 class="print-title">TARIFA DEPARTAMENTO</h1>
+<p class="print-sub">Tarifa seleccionada · ${date} · ${selected.length} artículos</p>
+<table class="print-table">
+<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join("")}</tr></thead>
+<tbody>${selected.map(r=>`<tr>${columns.map(c=>{
+const value=r[c[1]];
+return `<td>${c[1]==="c1_im"||c[1]==="pvp"?esc(value===null||value===""?"—":Number(value).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" €"):esc(value)}</td>`;
+}).join("")}</tr>`).join("")}</tbody>
+</table>`;
+
+$("printArea").classList.remove("hidden");
+window.print();
+$("printArea").classList.add("hidden");
+}
+
+function exportSelectedExcel(){
+
+if(!window.XLSX){
+alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a internet y vuelve a intentarlo.");
+return;
+}
+
+const selected=getFilteredRows();
+if(!selected.length){
+alert("No hay artículos seleccionados para exportar.");
+return;
+}
+
+// Se exportan todas las columnas de la tabla para conservar la información
+// de cada artículo. La importación no modificará los campos de fotografía.
+const ws=XLSX.utils.json_to_sheet(selected);
+const wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
+const today=new Date().toISOString().slice(0,10);
+XLSX.writeFile(wb,`Tarifa_departamento_${today}.xlsx`);
+}
+
+async function importModifiedExcel(file){
+
+if(!isAdmin){
+alert("Solo el administrador puede subir una tarifa modificada.");
+return;
+}
+if(!window.XLSX){
+alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a internet.");
+return;
+}
+if(!file)return;
+
+const input=$("excelFile");
+const button=$("importExcelBtn");
+button.disabled=true;
+
+try{
+
+const buffer=await file.arrayBuffer();
+const workbook=XLSX.read(buffer,{type:"array"});
+const sheet=workbook.Sheets[workbook.SheetNames[0]];
+const imported=XLSX.utils.sheet_to_json(sheet,{defval:null,raw:true});
+
+if(!imported.length)throw new Error("El Excel no contiene filas de artículos.");
+if(!Object.prototype.hasOwnProperty.call(imported[0],"id")){
+throw new Error("No encuentro la columna id. Descarga primero la tarifa desde esta web y conserva esa columna.");
+}
+
+const protectedFields=new Set(["id","imagen","imagen_storage_path","actualizado_en"]);
+const validIds=new Set(rows.map(r=>String(r.id)));
+let updated=0;
+let skipped=0;
+
+for(const line of imported){
+
+const id=String(line.id??"").trim();
+if(!id||!validIds.has(id)){skipped++;continue;}
+
+const changes={};
+for(const [key,value] of Object.entries(line)){
+if(protectedFields.has(key))continue;
+changes[key]=value===""?null:value;
+}
+
+if(!Object.keys(changes).length){skipped++;continue;}
+
+const {error}=await db.from("tarifa_articulos").update(changes).eq("id",id);
+if(error)throw new Error(`Error actualizando el artículo ID ${id}: ${error.message}`);
+updated++;
+}
+
+await load();
+alert(`Importación terminada.\nArtículos actualizados: ${updated}\nFilas omitidas: ${skipped}\n\nLas fotografías y los identificadores se han conservado.`);
+
+}catch(error){
+alert("No se ha podido importar el Excel:\n"+(error.message||error));
+}finally{
+button.disabled=false;
+input.value="";
+}
 }
 
 async function showSession(session){
@@ -486,6 +596,7 @@ $("who").textContent=isAdmin
 : "Consulta pública";
 
 $("addBtn").classList.toggle("hidden",!isAdmin);
+$("importExcelBtn").classList.toggle("hidden",!isAdmin);
 
 await load();
 
@@ -529,6 +640,13 @@ await showSession(null);
 };
 
 $("refresh").onclick=load;
+$("printBtn").onclick=printSelectedTariff;
+$("exportExcelBtn").onclick=exportSelectedExcel;
+$("importExcelBtn").onclick=()=>$("excelFile").click();
+$("excelFile").addEventListener("change",event=>{
+const file=event.target.files[0];
+if(file)importModifiedExcel(file);
+});
 $("addBtn").onclick=()=>openModal(null);
 $("saveBtn").onclick=save;
 
@@ -559,9 +677,7 @@ showSession(session);
 });
 
 }catch(error){
-
 $("count").textContent="Error de conexión: "+error.message;
-
 }
 
 }
@@ -572,5 +688,3 @@ init();
 
 </body>
 </html>
-```
-```
