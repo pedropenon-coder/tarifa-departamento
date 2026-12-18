@@ -7,6 +7,7 @@
 <title>Tarifa del departamento</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 
 <style>
 :root{--ink:#17243a;--muted:#69778d;--line:#e4e9f0;--blue:#2457d6;--bg:#f4f6fa}
@@ -564,28 +565,147 @@ $("printArea").classList.add("hidden");
 
 }
 
-function exportSelectedExcel(){
-
-if(!window.XLSX){
-alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a internet y vuelve a intentarlo.");
-return;
-}
+async function exportSelectedExcel(){
 
 const selected=getFilteredRows();
+
 if(!selected.length){
 alert("No hay artículos seleccionados para exportar.");
 return;
 }
 
-// Se exportan todas las columnas de la tabla para conservar la información
-// de cada artículo. La importación no modificará los campos de fotografía.
-const ws=XLSX.utils.json_to_sheet(selected);
-const wb=XLSX.utils.book_new();
-XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
-const today=new Date().toISOString().slice(0,10);
-XLSX.writeFile(wb,`Tarifa_departamento_${today}.xlsx`);
+if(!window.ExcelJS){
+alert("No se ha podido cargar el módulo Excel.");
+return;
 }
 
+const button=$("exportExcelBtn");
+button.disabled=true;
+
+try{
+
+const workbook=new ExcelJS.Workbook();
+const sheet=workbook.addWorksheet("Tarifa");
+
+const keys=Object.keys(selected[0]);
+
+// Columna de fotografía y columnas originales
+sheet.columns=[
+{header:"Fotografía",key:"foto",width:12},
+...keys.map(k=>({
+header:k,
+key:k,
+width:20
+}))
+];
+
+sheet.getRow(1).height=25;
+
+sheet.getRow(1).eachCell(cell=>{
+cell.font={bold:true,color:{argb:"FFFFFFFF"}};
+cell.fill={
+type:"pattern",
+pattern:"solid",
+fgColor:{argb:"FF2457D6"}
+};
+cell.alignment={vertical:"middle",horizontal:"center"};
+});
+
+for(let i=0;i<selected.length;i++){
+
+const r=selected[i];
+
+const values={};
+keys.forEach(k=>values[k]=r[k]);
+
+const row=sheet.addRow({
+foto:"",
+...values
+});
+
+row.height=45;
+
+row.alignment={vertical:"middle"};
+
+const url=photoUrl(r);
+
+if(url){
+
+try{
+
+const response=await fetch(url);
+
+if(response.ok){
+
+const blob=await response.blob();
+
+const reader=new FileReader();
+
+const base64=await new Promise((resolve,reject)=>{
+reader.onload=()=>resolve(reader.result.split(",")[1]);
+reader.onerror=reject;
+reader.readAsDataURL(blob);
+});
+
+const extension=blob.type.includes("png")?"png":"jpeg";
+
+const imageId=workbook.addImage({
+base64,
+extension
+});
+
+sheet.addImage(imageId,{
+tl:{col:0,row:i+1},
+ext:{width:65,height:40},
+editAs:"oneCell"
+});
+
+}
+
+}catch(error){
+console.log("No se pudo insertar la fotografía:",url,error);
+}
+
+}
+
+}
+
+sheet.views=[{state:"frozen",ySplit:1}];
+
+sheet.autoFilter={
+from:1,
+to:keys.length+1,
+row:1
+};
+
+const buffer=await workbook.xlsx.writeBuffer();
+
+const blob=new Blob(
+[buffer],
+{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+);
+
+const link=document.createElement("a");
+const today=new Date().toISOString().slice(0,10);
+
+link.href=URL.createObjectURL(blob);
+link.download=`Tarifa_departamento_${today}.xlsx`;
+
+link.click();
+
+URL.revokeObjectURL(link.href);
+
+}catch(error){
+
+alert("Error al crear el Excel: "+error.message);
+
+}finally{
+
+button.disabled=false;
+
+}
+
+}
 async function importModifiedExcel(file){
 
 if(!isAdmin){
