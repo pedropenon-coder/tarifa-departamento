@@ -336,23 +336,39 @@ return "";
 
 async function load(){
 
-$("count").textContent="Cargando artículos…";
+  const count = $("count");
+  const cards = $("cards");
 
-const {data,error}=await db
-.from("tarifa_articulos")
-.select("*")
-.order("descripci_n",{ascending:true})
-.limit(3000);
+  count.textContent = "Cargando artículos…";
+  cards.innerHTML = "";
 
-if(error){
-$("count").textContent="No se han podido cargar los artículos: "+error.message;
-return;
-}
+  try {
 
-rows=data||[];
+    const { data, error } = await db
+      .from("tarifa_articulos")
+      .select("*")
+      .order("descripci_n", { ascending: true })
+      .limit(3000);
 
-fillFilters();
-render();
+    if (error) {
+      throw error;
+    }
+
+    rows = data || [];
+
+    fillFilters();
+    render();
+
+  } catch (error) {
+
+    console.error("Error cargando artículos:", error);
+
+    count.textContent =
+      "Error al cargar los artículos: " +
+      (error.message || "Error de conexión");
+
+  }
+
 }
 
 function fillFilters(){
@@ -916,7 +932,9 @@ if(error)throw error;
 await showSession(data.session);
 
 db.auth.onAuthStateChange((_event,session)=>{
-showSession(session);
+  setTimeout(()=>{
+    showSession(session);
+  },0);
 });
 
 }catch(error){
