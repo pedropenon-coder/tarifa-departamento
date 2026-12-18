@@ -487,6 +487,7 @@ EAN: ${safe(r.ean||"—")}
 ${isAdmin
 ? `<div class="cardfoot">
 <button class="secondary" onclick="editRow(${Number(r.id)})">Editar artículo</button>
+<button class="danger" onclick="deleteRow(${Number(r.id)})">Eliminar artículo</button>
 </div>`
 : ""}
 
@@ -535,7 +536,32 @@ window.editRow=id=>{
 const r=rows.find(x=>Number(x.id)===id);
 if(r)openModal(r);
 };
+window.deleteRow = async id => {
+  if (!isAdmin) {
+    alert("Solo el administrador puede eliminar artículos.");
+    return;
+  }
 
+  const r = rows.find(x => Number(x.id) === Number(id));
+  if (!r) return;
+
+  const nombre = r.descripci_n || `ID ${id}`;
+
+  if (!confirm(`¿Seguro que quieres eliminar este artículo?\n\n${nombre}\n\nEsta acción no se puede deshacer.`)) return;
+
+  const { error } = await db
+    .from("tarifa_articulos")
+    .delete()
+    .eq("id", id);
+
+  if (error) {
+    alert("No se ha podido eliminar el artículo:\n" + error.message);
+    return;
+  }
+
+  await load();
+  alert("Artículo eliminado correctamente.");
+};
 async function save(){
 
 if(!isAdmin){
