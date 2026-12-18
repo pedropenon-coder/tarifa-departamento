@@ -212,18 +212,48 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 }[c]));
 }
 
+/* CORRECCIÓN: FOTOGRAFÍAS DE SUPABASE */
+
 function photoUrl(r){
 
-if(r.imagen && r.imagen.trim() !== ""){
-return r.imagen.trim();
-}
-
+// Si el artículo ya tiene una ruta de Supabase, usamos esa imagen.
 if(r.imagen_storage_path){
 return db.storage.from(BUCKET)
 .getPublicUrl(r.imagen_storage_path).data.publicUrl;
 }
 
+// Las imágenes antiguas estaban enlazadas desde SharePoint.
+// Ahora están en la raíz del bucket con el mismo nombre de archivo.
+if(r.imagen && r.imagen.trim() !== ""){
+
+const original=r.imagen.trim();
+
+try{
+
+const url=new URL(original);
+
+// Convertimos los enlaces antiguos de SharePoint a Supabase.
+if(url.hostname.toLowerCase().includes("sharepoint.com")){
+
+const filename=decodeURIComponent(url.pathname.split("/").pop());
+
+if(filename){
+return db.storage.from(BUCKET)
+.getPublicUrl(filename).data.publicUrl;
+}
+
+}
+
+}catch(error){
+// Si no es una URL válida, mantenemos el valor original.
+}
+
+return original;
+
+}
+
 return "";
+
 }
 
 async function load(){
@@ -245,6 +275,7 @@ rows=data||[];
 
 fillFilters();
 render();
+
 }
 
 function fillFilters(){
@@ -265,7 +296,9 @@ el.innerHTML='<option value="">Todas</option>'+
 vals.map(v=>`<option value="${safe(v)}">${safe(v)}</option>`).join("");
 
 el.value=old;
+
 }
+
 }
 
 function render(){
@@ -415,16 +448,24 @@ const result=editing
 : await db.from("tarifa_articulos").insert(obj);
 
 if(result.error){
+
 $("saveMsg").textContent=result.error.message;
+
 }else{
+
 $("editModal").classList.add("hidden");
 await load();
+
 }
 
 }catch(error){
+
 $("saveMsg").textContent=error.message||"Error al guardar.";
+
 }finally{
+
 $("saveBtn").disabled=false;
+
 }
 
 }
@@ -518,7 +559,9 @@ showSession(session);
 });
 
 }catch(error){
+
 $("count").textContent="Error de conexión: "+error.message;
+
 }
 
 }
@@ -529,4 +572,5 @@ init();
 
 </body>
 </html>
+```
 ```
