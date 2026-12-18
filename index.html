@@ -62,8 +62,10 @@ h1{font-size:23px}
 TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <small>Consulta interna de artículos y precios</small>
 </div>
+
 <div class="actions" style="margin:0">
 <span id="who" class="status"></span>
+<button id="loginAccess" class="secondary">Acceso administrador</button>
 <button id="logout" class="secondary hidden">Cerrar sesión</button>
 </div>
 </header>
@@ -86,6 +88,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 
 <div class="actions">
 <button id="loginBtn">Entrar</button>
+<button id="closeLogin" class="secondary">Cancelar</button>
 <span id="loginMsg" class="status"></span>
 </div>
 </section>
@@ -209,7 +212,6 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 }[c]));
 }
 
-/* CORRECCIÓN DE FOTOGRAFÍAS */
 function photoUrl(r){
 
 if(r.imagen && r.imagen.trim() !== ""){
@@ -371,6 +373,8 @@ async function save(){
 $("saveBtn").disabled=true;
 $("saveMsg").textContent="Guardando…";
 
+try{
+
 const obj={
 descripci_n:$("f_desc").value,
 ref_im:$("f_refim").value,
@@ -399,7 +403,6 @@ const up=await db.storage.from(BUCKET).upload(path,file,{upsert:true});
 
 if(up.error){
 $("saveMsg").textContent=up.error.message;
-$("saveBtn").disabled=false;
 return;
 }
 
@@ -412,38 +415,21 @@ const result=editing
 : await db.from("tarifa_articulos").insert(obj);
 
 if(result.error){
-
 $("saveMsg").textContent=result.error.message;
-
 }else{
-
 $("editModal").classList.add("hidden");
 await load();
-
 }
 
+}catch(error){
+$("saveMsg").textContent=error.message||"Error al guardar.";
+}finally{
 $("saveBtn").disabled=false;
+}
 
 }
 
 async function showSession(session){
-
-  isAdmin = !!session &&
-    (session.user.email || "").toLowerCase() === ADMIN_EMAIL;
-
-  $("loginBox").classList.add("hidden");
-  $("app").classList.remove("hidden");
-
-  $("logout").classList.toggle("hidden", !isAdmin);
-
-  $("who").textContent = isAdmin
-    ? "Administrador: " + session.user.email
-    : "Consulta pública";
-
-  $("addBtn").classList.toggle("hidden", !isAdmin);
-
-  await load();
-}
 
 isAdmin=!!session &&
 (session.user.email||"").toLowerCase()===ADMIN_EMAIL;
@@ -451,7 +437,8 @@ isAdmin=!!session &&
 $("loginBox").classList.add("hidden");
 $("app").classList.remove("hidden");
 
-$("logout").classList.toggle("hidden",!isAdmin);
+$("logout").classList.toggle("hidden",!session);
+$("loginAccess").classList.toggle("hidden",isAdmin);
 
 $("who").textContent=isAdmin
 ? "Administrador: "+session.user.email
@@ -463,18 +450,35 @@ await load();
 
 }
 
+$("loginAccess").onclick=()=>{
+$("loginBox").classList.remove("hidden");
+$("loginMsg").textContent="";
+$("email").focus();
+};
+
+$("closeLogin").onclick=()=>{
+$("loginBox").classList.add("hidden");
+};
+
 $("loginBtn").onclick=async()=>{
 
 $("loginMsg").textContent="Accediendo…";
 
 const {data,error}=await db.auth.signInWithPassword({
-email:$("email").value,
+email:$("email").value.trim(),
 password:$("password").value
 });
 
-$("loginMsg").textContent=error?error.message:"";
+if(error){
+$("loginMsg").textContent=error.message;
+return;
+}
 
-if(data.session)await showSession(data.session);
+$("loginMsg").textContent="Acceso correcto.";
+
+if(data.session){
+await showSession(data.session);
+}
 
 };
 
@@ -494,32 +498,32 @@ $("editModal").classList.add("hidden");
 $(id).addEventListener(id==="q"?"input":"change",render)
 );
 
-(async()=>{
+async function init(){
 
-const {data}=await db.auth.getSession();
-
-await showSession(data.session);
-
-db.auth.onAuthStateChange((_e,s)=>{
-showSession(s);
-});
-
-})();
-
-if(SUPABASE_URL.startsWith("PEGA_")){
-$("loginMsg").textContent="Falta configurar la conexión de Supabase en index.html";
+if(!SUPABASE_URL.startsWith("https://")){
+$("count").textContent="Falta configurar Supabase.";
 return;
 }
 
-const {data}=await db.auth.getSession();
+try{
+
+const {data,error}=await db.auth.getSession();
+
+if(error)throw error;
 
 await showSession(data.session);
 
-db.auth.onAuthStateChange((_e,s)=>{
-if(!s)showSession(null);
+db.auth.onAuthStateChange((_event,session)=>{
+showSession(session);
 });
 
-})();
+}catch(error){
+$("count").textContent="Error de conexión: "+error.message;
+}
+
+}
+
+init();
 
 </script>
 
