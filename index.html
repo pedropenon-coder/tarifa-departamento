@@ -54,19 +54,89 @@ header{padding:14px 18px}
 main{padding:0 12px;margin:16px auto}
 h1{font-size:23px}
 }
-.print-photo{
-width:76px;
-height:62px;
-object-fit:contain;
-display:block;
-margin:auto;
+@page {
+    size: A4 landscape;
+    margin: 10mm;
 }
 
-.print-photo-cell{
-text-align:center!important;
-width:84px;
+@media print {
+
+    body {
+        background: white !important;
+        margin: 0 !important;
+        padding: 0 !important;
+    }
+
+    body * {
+        visibility: hidden !important;
+    }
+
+    #printArea,
+    #printArea * {
+        visibility: visible !important;
+    }
+
+    #printArea {
+        display: block !important;
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        background: white !important;
+        color: black !important;
+    }
+
+    .print-title {
+        font-size: 19px;
+        margin: 0 0 5px;
+    }
+
+    .print-sub {
+        font-size: 10px;
+        margin: 0 0 12px;
+    }
+
+    .print-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 9px;
+        font-family: Arial, sans-serif;
+    }
+
+    .print-table th {
+        background: #2457d6 !important;
+        color: white !important;
+        padding: 6px 4px;
+        border: 1px solid #ccc;
+        text-align: left;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    .print-table td {
+        padding: 4px;
+        border: 1px solid #ccc;
+        vertical-align: middle;
+    }
+
+    .print-table tr {
+        page-break-inside: avoid;
+    }
+
+    .print-photo-cell {
+        width: 65px;
+        min-width: 65px;
+        text-align: center;
+    }
+
+    .print-photo {
+        width: 55px;
+        height: 45px;
+        object-fit: contain;
+        display: block;
+        margin: auto;
+    }
 }
-  @page{size:A4 landscape;margin:12mm}
 }
 </style>
 </head>
@@ -484,11 +554,109 @@ $("saveBtn").disabled=false;
 
 async function printSelectedTariff(){
 
-const selected=getFilteredRows();
+    const selected = getFilteredRows();
 
-if(!selected.length){
-alert("No hay artículos seleccionados para imprimir.");
-return;
+    if(!selected.length){
+        alert("No hay artículos seleccionados para imprimir.");
+        return;
+    }
+
+    const columns = [
+        ["Fotografía","foto"],
+        ["Enseña","ense_a"],
+        ["Descripción","descripci_n"],
+        ["Ref. IM","ref_im"],
+        ["Ref. LM","ref_lm"],
+        ["Familia","familia"],
+        ["Color","color"],
+        ["EAN","ean"],
+        ["C1 IM","c1_im"],
+        ["PVP","pvp"],
+        ["Estado","activo_baja"]
+    ];
+
+    const esc = v => safe(
+        v === null || v === undefined || v === "" ? "—" : v
+    );
+
+    const date = new Date().toLocaleDateString("es-ES");
+
+    $("printArea").innerHTML = `
+        <h1 class="print-title">TARIFA DEPARTAMENTO</h1>
+
+        <p class="print-sub">
+            Tarifa seleccionada · ${date} · ${selected.length} artículos
+        </p>
+
+        <table class="print-table">
+            <thead>
+                <tr>
+                    ${columns.map(c => `<th>${c[0]}</th>`).join("")}
+                </tr>
+            </thead>
+
+            <tbody>
+                ${selected.map(r => `
+                    <tr>
+                        ${columns.map(c => {
+
+                            if(c[1] === "foto"){
+
+                                const img = photoUrl(r);
+
+                                return `
+                                    <td class="print-photo-cell">
+                                        ${img
+                                            ? `<img class="print-photo" src="${safe(img)}">`
+                                            : "—"
+                                        }
+                                    </td>
+                                `;
+                            }
+
+                            const value = r[c[1]];
+
+                            if(c[1] === "c1_im" || c[1] === "pvp"){
+                                return `<td>${
+                                    value === null || value === ""
+                                    ? "—"
+                                    : esc(Number(value).toLocaleString("es-ES",{
+                                        minimumFractionDigits:2,
+                                        maximumFractionDigits:2
+                                    }) + " €")
+                                }</td>`;
+                            }
+
+                            return `<td>${esc(value)}</td>`;
+
+                        }).join("")}
+                    </tr>
+                `).join("")}
+            </tbody>
+        </table>
+    `;
+
+    $("printArea").classList.remove("hidden");
+
+    const images = [...$("printArea").querySelectorAll("img")];
+
+    await Promise.all(images.map(img => {
+
+        if(img.complete && img.naturalWidth > 0){
+            return Promise.resolve();
+        }
+
+        return new Promise(resolve => {
+            img.onload = resolve;
+            img.onerror = resolve;
+            setTimeout(resolve, 5000);
+        });
+
+    }));
+
+    window.print();
+
+    $("printArea").classList.add("hidden");
 }
 
 const columns=[
@@ -567,143 +735,203 @@ $("printArea").classList.add("hidden");
 
 async function exportSelectedExcel(){
 
-const selected=getFilteredRows();
+    const selected = getFilteredRows();
 
-if(!selected.length){
-alert("No hay artículos seleccionados para exportar.");
-return;
-}
+    if(!selected.length){
+        alert("No hay artículos seleccionados para exportar.");
+        return;
+    }
 
-if(!window.ExcelJS){
-alert("No se ha podido cargar el módulo Excel.");
-return;
-}
+    if(!window.ExcelJS){
+        alert("No se ha podido cargar el módulo Excel.");
+        return;
+    }
 
-const button=$("exportExcelBtn");
-button.disabled=true;
+    const button = $("exportExcelBtn");
+    button.disabled = true;
 
-try{
+    try {
 
-const workbook=new ExcelJS.Workbook();
-const sheet=workbook.addWorksheet("Tarifa");
+        const workbook = new ExcelJS.Workbook();
+        workbook.creator = "Tarifa departamento";
 
-const keys=Object.keys(selected[0]);
+        const sheet = workbook.addWorksheet("Tarifa");
 
-// Columna de fotografía y columnas originales
-sheet.columns=[
-{header:"Fotografía",key:"foto",width:12},
-...keys.map(k=>({
-header:k,
-key:k,
-width:20
-}))
-];
+        const keys = Object.keys(selected[0]);
 
-sheet.getRow(1).height=25;
+        sheet.columns = [
+            {header:"Fotografía",key:"foto",width:13},
+            ...keys.map(k => ({
+                header:k,
+                key:k,
+                width:20
+            }))
+        ];
 
-sheet.getRow(1).eachCell(cell=>{
-cell.font={bold:true,color:{argb:"FFFFFFFF"}};
-cell.fill={
-type:"pattern",
-pattern:"solid",
-fgColor:{argb:"FF2457D6"}
-};
-cell.alignment={vertical:"middle",horizontal:"center"};
-});
+        const header = sheet.getRow(1);
+        header.height = 25;
 
-for(let i=0;i<selected.length;i++){
+        header.eachCell(cell => {
+            cell.font = {
+                bold:true,
+                color:{argb:"FFFFFFFF"}
+            };
 
-const r=selected[i];
+            cell.fill = {
+                type:"pattern",
+                pattern:"solid",
+                fgColor:{argb:"FF2457D6"}
+            };
 
-const values={};
-keys.forEach(k=>values[k]=r[k]);
+            cell.alignment = {
+                vertical:"middle",
+                horizontal:"center"
+            };
+        });
 
-const row=sheet.addRow({
-foto:"",
-...values
-});
+        for(let i = 0; i < selected.length; i++){
 
-row.height=45;
+            const r = selected[i];
 
-row.alignment={vertical:"middle"};
+            const values = {};
 
-const url=photoUrl(r);
+            keys.forEach(k => {
+                values[k] = r[k] ?? "";
+            });
 
-if(url){
+            const row = sheet.addRow({
+                foto:"",
+                ...values
+            });
 
-try{
+            row.height = 48;
 
-const response=await fetch(url);
+            row.alignment = {
+                vertical:"middle"
+            };
 
-if(response.ok){
+            const url = photoUrl(r);
 
-const blob=await response.blob();
+            if(!url) continue;
 
-const reader=new FileReader();
+            try {
 
-const base64=await new Promise((resolve,reject)=>{
-reader.onload=()=>resolve(reader.result.split(",")[1]);
-reader.onerror=reject;
-reader.readAsDataURL(blob);
-});
+                const response = await fetch(url);
 
-const extension=blob.type.includes("png")?"png":"jpeg";
+                if(!response.ok) continue;
 
-const imageId=workbook.addImage({
-base64,
-extension
-});
+                const blob = await response.blob();
 
-sheet.addImage(imageId,{
-tl:{col:0,row:i+1},
-ext:{width:65,height:40},
-editAs:"oneCell"
-});
+                let base64;
+                let extension;
 
-}
+                if(blob.type.includes("png") ||
+                   blob.type.includes("jpeg") ||
+                   blob.type.includes("jpg")){
 
-}catch(error){
-console.log("No se pudo insertar la fotografía:",url,error);
-}
+                    const reader = new FileReader();
 
-}
+                    base64 = await new Promise((resolve,reject) => {
 
-}
+                        reader.onload = () => {
+                            resolve(reader.result.split(",")[1]);
+                        };
 
-sheet.views=[{state:"frozen",ySplit:1}];
+                        reader.onerror = reject;
 
-sheet.autoFilter={
-from:1,
-to:keys.length+1,
-row:1
-};
+                        reader.readAsDataURL(blob);
 
-const buffer=await workbook.xlsx.writeBuffer();
+                    });
 
-const blob=new Blob(
-[buffer],
-{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
-);
+                    extension = blob.type.includes("png") ? "png" : "jpeg";
 
-const link=document.createElement("a");
-const today=new Date().toISOString().slice(0,10);
+                } else {
 
-link.href=URL.createObjectURL(blob);
-link.download=`Tarifa_departamento_${today}.xlsx`;
+                    const bitmap = await createImageBitmap(blob);
 
-link.click();
+                    const canvas = document.createElement("canvas");
 
-URL.revokeObjectURL(link.href);
+                    canvas.width = bitmap.width;
+                    canvas.height = bitmap.height;
 
-}catch(error){
+                    canvas.getContext("2d").drawImage(bitmap,0,0);
 
-alert("Error al crear el Excel: "+error.message);
+                    const data = canvas.toDataURL("image/png");
 
-}finally{
+                    base64 = data.split(",")[1];
+                    extension = "png";
 
-button.disabled=false;
+                    bitmap.close();
+                }
 
-}
+                const imageId = workbook.addImage({
+                    base64,
+                    extension
+                });
+
+                sheet.addImage(imageId,{
+                    tl:{col:0,row:i+1},
+                    ext:{width:65,height:42},
+                    editAs:"oneCell"
+                });
+
+            } catch(error) {
+
+                console.log(
+                    "No se pudo insertar la fotografía:",
+                    r.id,
+                    error
+                );
+
+            }
+        }
+
+        sheet.views = [{
+            state:"frozen",
+            ySplit:1
+        }];
+
+        const lastColumn = sheet.columnCount;
+
+        const lastColumnLetter = sheet.getColumn(lastColumn).letter;
+
+        sheet.autoFilter = `A1:${lastColumnLetter}1`;
+
+        const buffer = await workbook.xlsx.writeBuffer();
+
+        const blob = new Blob(
+            [buffer],
+            {
+                type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            }
+        );
+
+        const link = document.createElement("a");
+
+        const today = new Date().toISOString().slice(0,10);
+
+        const downloadUrl = URL.createObjectURL(blob);
+
+        link.href = downloadUrl;
+        link.download = `Tarifa_departamento_${today}.xlsx`;
+
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+
+        setTimeout(() => URL.revokeObjectURL(downloadUrl),1000);
+
+    } catch(error) {
+
+        console.error(error);
+
+        alert("Error al crear el Excel: " + error.message);
+
+    } finally {
+
+        button.disabled = false;
+
+    }
 
 }
 async function importModifiedExcel(file){
