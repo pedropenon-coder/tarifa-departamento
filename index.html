@@ -241,12 +241,14 @@ function photoUrl(r){
 
 if(r.imagen_storage_path){
 
-const path = r.imagen_storage_path.replace(/^\/+/, "");
+let path = r.imagen_storage_path.trim();
+
+// Eliminar el nombre del bucket si viene incluido
+path = path.replace(/^tarifa-articulos\//, "");
 
 return db.storage
 .from(BUCKET)
 .getPublicUrl(path).data.publicUrl;
-
 }
 
 if(r.imagen && r.imagen.trim() !== ""){
@@ -254,8 +256,7 @@ return r.imagen.trim();
 }
 
 return "";
-}
-async function load(){
+}async function load(){
 
 $("count").textContent="Cargando artículos…";
 
