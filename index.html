@@ -224,6 +224,8 @@ const db = supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{
 let rows=[];
 let editing=null;
 let isAdmin=false;
+let currentTable="tarifa_articulos";
+let currentTariffName="Tarifa general";
 
 const $=id=>document.getElementById(id);
 
