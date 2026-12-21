@@ -4,7 +4,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Tarifa del departamento</title>
+<title>Tarifas del departamento</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
@@ -111,6 +111,12 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div class="panel">
 <h1>Catálogo de artículos</h1>
 <p class="sub">Busca por descripción, referencia, familia, color o enseña.</p>
+
+<div class="actions" style="margin-top:16px">
+<button id="generalBtn" class="secondary">TARIFA GENERAL</button>
+<button id="medidaBtn" class="secondary">TARIFA A MEDIDA</button>
+<span id="tariffLabel" class="status">Tarifa general</span>
+</div>
 
 <div class="toolbar" style="margin-top:18px">
 
@@ -239,29 +245,24 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 
 function photoUrl(r){
 
-if(r.imagen_storage_path){
-
-let path = r.imagen_storage_path.trim();
-
-// Eliminar el nombre del bucket si viene incluido
-path = path.replace(/^tarifa-articulos\//, "");
-
-return db.storage
-.from(BUCKET)
-.getPublicUrl(path).data.publicUrl;
-}
-
 if(r.imagen && r.imagen.trim() !== ""){
 return r.imagen.trim();
 }
 
+if(r.imagen_storage_path){
+return db.storage.from(BUCKET)
+.getPublicUrl(r.imagen_storage_path).data.publicUrl;
+}
+
 return "";
-}async function load(){
+}
+
+async function load(){
 
 $("count").textContent="Cargando artículos…";
 
 const {data,error}=await db
-.from("tarifa_articulos")
+.from(currentTable)
 .select("*")
 .order("descripci_n",{ascending:true})
 .limit(3000);
@@ -357,8 +358,9 @@ EAN: ${safe(r.ean||"—")}
 </div>
 
 ${isAdmin
-? `<div class="cardfoot">
+? `<div class="cardfoot" style="display:flex;justify-content:flex-end;gap:8px">
 <button class="secondary" onclick="editRow(${Number(r.id)})">Editar artículo</button>
+<button class="secondary" onclick="deleteRow(${Number(r.id)})">Eliminar artículo</button>
 </div>`
 : ""}
 
@@ -402,6 +404,18 @@ $("editModal").classList.remove("hidden");
 window.editRow=id=>{
 const r=rows.find(x=>Number(x.id)===id);
 if(r)openModal(r);
+};
+
+window.deleteRow=async id=>{
+if(!isAdmin){alert("Solo el administrador puede eliminar artículos.");return;}
+const r=rows.find(x=>Number(x.id)===Number(id));
+if(!r)return;
+const nombre=r.descripci_n||`ID ${id}`;
+if(!confirm(`¿Seguro que quieres eliminar este artículo?\\n\\n${nombre}\\n\\nEsta acción no se puede deshacer.`))return;
+const {error}=await db.from(currentTable).delete().eq("id",id);
+if(error){alert("No se ha podido eliminar el artículo:\\n"+error.message);return;}
+await load();
+alert("Artículo eliminado correctamente.");
 };
 
 async function save(){
@@ -477,8 +491,8 @@ try{
 
   $("saveMsg").textContent="Guardando artículo…";
   const result=editing
-    ? await db.from("tarifa_articulos").update(obj).eq("id",editing.id)
-    : await db.from("tarifa_articulos").insert(obj);
+    ? await db.from(currentTable).update(obj).eq("id",editing.id)
+    : await db.from(currentTable).insert(obj);
 
   if(result.error){
     throw new Error("La fotografía se ha subido, pero no se han podido guardar los datos del artículo: "+result.error.message);
@@ -521,7 +535,7 @@ const esc=v=>safe(v===null||v===undefined||v===""?"—":v);
 const date=new Date().toLocaleDateString("es-ES");
 
 $("printArea").innerHTML=`
-<h1 class="print-title">TARIFA DEPARTAMENTO</h1>
+<h1 class="print-title">${safe(currentTariffName.toUpperCase())}</h1>
 <p class="print-sub">Tarifa seleccionada · ${date} · ${selected.length} artículos</p>
 <table class="print-table">
 <thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join("")}</tr></thead>
@@ -555,7 +569,7 @@ const ws=XLSX.utils.json_to_sheet(selected);
 const wb=XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
 const today=new Date().toISOString().slice(0,10);
-XLSX.writeFile(wb,`Tarifa_departamento_${today}.xlsx`);
+XLSX.writeFile(wb,`${currentTable}_${today}.xlsx`);
 }
 
 async function importModifiedExcel(file){
@@ -604,7 +618,7 @@ changes[key]=value===""?null:value;
 
 if(!Object.keys(changes).length){skipped++;continue;}
 
-const {error}=await db.from("tarifa_articulos").update(changes).eq("id",id);
+const {error}=await db.from(currentTable).update(changes).eq("id",id);
 if(error)throw new Error(`Error actualizando el artículo ID ${id}: ${error.message}`);
 updated++;
 }
@@ -678,6 +692,23 @@ $("logout").onclick=async()=>{
 await db.auth.signOut();
 await showSession(null);
 };
+
+async function switchTariff(table,name){
+if(currentTable===table)return;
+currentTable=table;
+currentTariffName=name;
+$("tariffLabel").textContent=name;
+$("generalBtn").classList.toggle("secondary",table!=="tarifa_articulos");
+$("medidaBtn").classList.toggle("secondary",table!=="tarifa_a_medida");
+$("q").value="";
+$("ense").value="";
+$("fam").value="";
+$("estado").value="";
+await load();
+}
+
+$("generalBtn").onclick=()=>switchTariff("tarifa_articulos","Tarifa general");
+$("medidaBtn").onclick=()=>switchTariff("tarifa_a_medida","Tarifa a medida");
 
 $("refresh").onclick=load;
 $("printBtn").onclick=printSelectedTariff;
