@@ -368,7 +368,7 @@ onerror="this.parentElement.textContent='Imagen no disponible'">`
 
 <div class="info">
 
-${isAdmin ? `<label class="select-row"><input type="checkbox" ${selectedArticleIds.has(String(r.id))?"checked":""} onchange="toggleArticleSelection(${JSON.stringify(String(r.id))},this.checked)"> Seleccionar para eliminar</label>` : ""}
+${isAdmin ? `<label class="select-row"><input type="checkbox" ${selectedArticleIds.has(String(r.id))?"checked":""} data-select-article="${safe(r.id)}"> Seleccionar para eliminar</label>` : ""}
 <span class="badge">${safe(r.ense_a||"Sin enseña")}</span>
 
 <h3>${safe(r.descripci_n||"Artículo sin descripción")}</h3>
@@ -409,15 +409,31 @@ window.toggleArticleSelection=(id,checked)=>{
 
 function updateBulkControls(){
   const count=selectedArticleIds.size;
-  $("selectionStatus").classList.toggle("hidden",!isAdmin||count===0);
-  $("selectedCount").textContent=`${count} artículo${count===1?"":"s"} seleccionado${count===1?"":"s"}`;
-  $("selectVisibleBtn").classList.toggle("hidden",!isAdmin);
-  $("clearSelectionBtn").classList.toggle("hidden",!isAdmin||count===0);
-  // El botón permanece visible para el administrador; se activa al marcar artículos.
-  $("bulkDeleteBtn").classList.toggle("hidden",!isAdmin);
-  $("bulkDeleteBtn").disabled=count===0;
-  $("bulkDeleteBtn").textContent=count?`Eliminar seleccionados (${count})`:"Eliminar seleccionados (0)";
+  const status=$("selectionStatus");
+  const selected=$("selectedCount");
+  const selectAll=$("selectVisibleBtn");
+  const clear=$("clearSelectionBtn");
+  const del=$("bulkDeleteBtn");
+  if(status)status.classList.toggle("hidden",!isAdmin||count===0);
+  if(selected)selected.textContent=`${count} artículo${count===1?"":"s"} seleccionado${count===1?"":"s"}`;
+  if(selectAll)selectAll.classList.toggle("hidden",!isAdmin);
+  if(clear)clear.classList.toggle("hidden",!isAdmin||count===0);
+  if(del){
+    del.classList.toggle("hidden",!isAdmin);
+    del.disabled=!isAdmin||count===0;
+    del.textContent=count?`Eliminar seleccionados (${count})`:"Eliminar seleccionados (0)";
+  }
 }
+
+// Captura los cambios de las casillas aunque las tarjetas se vuelvan a dibujar.
+$("cards").addEventListener("change",event=>{
+  const checkbox=event.target.closest("input[data-select-article]");
+  if(!checkbox)return;
+  const id=String(checkbox.dataset.selectArticle);
+  if(checkbox.checked)selectedArticleIds.add(id);
+  else selectedArticleIds.delete(id);
+  updateBulkControls();
+});
 
 function selectVisibleArticles(){
   if(!isAdmin)return;
@@ -444,15 +460,19 @@ async function deleteSelectedArticles(){
   if(!confirm(`Vas a eliminar definitivamente ${ids.length} artículo(s):\n\n${preview}${extra}\n\nEsta acción no se puede deshacer. ¿Continuar?`))return;
   const button=$("bulkDeleteBtn");
   button.disabled=true;button.textContent="Eliminando…";
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),20000);
   try{
-    const {error}=await db.from(currentTable).delete().in("id",ids);
+    const {error}=await db.from(currentTable).delete().in("id",ids).abortSignal(controller.signal);
     if(error)throw error;
     selectedArticleIds.clear();
     await load();
     alert(`${ids.length} artículo(s) eliminado(s) correctamente.`);
   }catch(error){
-    alert("No se han podido eliminar los artículos:\n"+(error.message||error));
+    const message=error.name==="AbortError"?"La operación ha tardado más de 20 segundos y se ha cancelado. Comprueba la conexión y los permisos de borrado en Supabase.":(error.message||String(error));
+    alert("No se han podido eliminar los artículos:\n"+message);
   }finally{
+    clearTimeout(timeout);
     button.disabled=false;updateBulkControls();
   }
 }
