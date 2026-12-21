@@ -239,18 +239,22 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 
 function photoUrl(r){
 
+if(r.imagen_storage_path){
+
+const path = r.imagen_storage_path.replace(/^\/+/, "");
+
+return db.storage
+.from(BUCKET)
+.getPublicUrl(path).data.publicUrl;
+
+}
+
 if(r.imagen && r.imagen.trim() !== ""){
 return r.imagen.trim();
 }
 
-if(r.imagen_storage_path){
-return db.storage.from(BUCKET)
-.getPublicUrl(r.imagen_storage_path).data.publicUrl;
-}
-
 return "";
 }
-
 async function load(){
 
 $("count").textContent="Cargando artículos…";
