@@ -30,8 +30,11 @@ label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
 .toolbar{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:15px}
 .card{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
-.photo{height:185px;background:#eef1f6;display:flex;align-items:center;justify-content:center;color:#8b96a8}
+.photo{height:185px;background:#eef1f6;display:flex;align-items:center;justify-content:center;color:#8b96a8;position:relative;overflow:hidden}
 .photo img{width:100%;height:100%;object-fit:contain;background:#fff}
+.status-photo{position:absolute;top:9px;right:9px;z-index:2;padding:5px 10px;border-radius:6px;color:#fff;font-size:11px;font-weight:800;letter-spacing:.35px;box-shadow:0 2px 7px #0003}
+.status-active{background:#198754}
+.status-low{background:#dc3545}
 .info{padding:14px}
 .info h3{font-size:15px;margin:0 0 8px;min-height:42px}
 .meta{color:var(--muted);font-size:12px;line-height:1.7}
@@ -362,8 +365,11 @@ return `
 <div class="photo">
 ${img
 ? `<img loading="lazy" src="${safe(img)}"
-onerror="this.parentElement.textContent='Imagen no disponible'">`
+onerror="this.parentElement.querySelector('img')?.remove()">`
 : "Imagen no disponible"}
+<span class="status-photo ${String(r.activo_baja||"").trim().toLocaleLowerCase("es") === "activo" ? "status-active" : "status-low"}">
+${String(r.activo_baja||"").trim().toLocaleLowerCase("es") === "activo" ? "ACTIVO" : "DE BAJA"}
+</span>
 </div>
 
 <div class="info">
