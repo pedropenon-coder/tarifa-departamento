@@ -177,6 +177,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div class="actions">
 <input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
 <span id="photoStatus" class="status">Las fotografías se subirán al almacenamiento público de Supabase.</span>
+<button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas las fotos con el ID</button>
 </div>
 <div id="photoGallery" class="cards" style="margin-top:16px"></div>
 </section>
@@ -750,6 +751,58 @@ function cleanStorageName(name){
 return String(name||"foto").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9._-]/g,"_");
 }
 
+// Migra las fotografías que ya están vinculadas en ambas tarifas.
+// El archivo queda como <tabla>/<ID>.<extensión> y se actualiza la ruta en la fila.
+async function renameAllExistingPhotos(){
+  const button=$("renameAllPhotosBtn");
+  if(!isAdmin){alert("Solo el administrador puede renombrar fotografías.");return;}
+  const {data:sessionData,error:sessionError}=await db.auth.getSession();
+  if(sessionError){alert(sessionError.message);return;}
+  if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL){
+    alert("Inicia sesión con la cuenta administradora.");return;
+  }
+  const confirmed=confirm("Se renombrarán las fotografías guardadas en Supabase para las dos tarifas. Cada imagen pasará a llamarse con el ID del artículo (por ejemplo, tarifa_articulos/125.jpg). También se actualizará su asignación en la base de datos. Las imágenes externas guardadas solo como URL no se pueden renombrar desde aquí. ¿Continuar?");
+  if(!confirmed)return;
+  button.disabled=true;
+  const status=$("photoStatus");
+  let moved=0, skipped=0, failed=0, external=0, total=0;
+  try{
+    for(const table of ["tarifa_articulos","tarifa_a_medida"]){
+      status.textContent=`Revisando fotografías de ${table}…`;
+      const {data:articles,error}=await db.from(table).select("id,imagen_storage_path,imagen");
+      if(error)throw new Error(`No se pudieron leer los artículos de ${table}: ${error.message}`);
+      for(const article of (articles||[])){
+        const oldPath=String(article.imagen_storage_path||"").trim();
+        if(!oldPath){if(article.imagen)external++;continue;}
+        total++;
+        const match=oldPath.match(/\.([a-z0-9]{2,5})$/i);
+        const ext=match?"."+match[1].toLowerCase():".jpg";
+        const newPath=`${table}/${article.id}${ext}`;
+        if(oldPath===newPath){skipped++;continue;}
+        status.textContent=`Renombrando ${table} · ID ${article.id} (${moved+1}/${total})…`;
+        const move=await db.storage.from(BUCKET).move(oldPath,newPath);
+        if(move.error){failed++;continue;}
+        const update=await db.from(table).update({imagen_storage_path:newPath}).eq("id",article.id).select("id");
+        if(update.error||!update.data||update.data.length!==1){
+          // Si no se pudo guardar la nueva ruta, intentamos devolver el archivo a su nombre anterior.
+          await db.storage.from(BUCKET).move(newPath,oldPath);
+          failed++;
+          continue;
+        }
+        moved++;
+      }
+    }
+    status.textContent=`Proceso terminado. Renombradas: ${moved}. Ya estaban con ID: ${skipped}. No modificadas: ${failed}. URLs externas: ${external}.`;
+    alert(`Renombrado terminado.\n\nRenombradas: ${moved}\nYa estaban con ID: ${skipped}\nNo modificadas: ${failed}\nFotos externas (no renombrables aquí): ${external}`);
+    await load();
+  }catch(error){
+    status.textContent="Error durante el renombrado: "+(error.message||error);
+    alert("El proceso se ha detenido: "+(error.message||error)+". Las fotos ya procesadas se han guardado y no se han deshecho.");
+  }finally{
+    button.disabled=false;
+  }
+}
+
 function renderPhotoGallery(){
 const gallery=$("photoGallery");
 if(!selectedPhotoFiles.length){gallery.innerHTML="";return;}
@@ -835,6 +888,7 @@ $("who").textContent=isAdmin
 
 $("addBtn").classList.toggle("hidden",!isAdmin);
 $("photosBtn").classList.toggle("hidden",!isAdmin);
+$("renameAllPhotosBtn").classList.toggle("hidden",!isAdmin);
 $("importExcelBtn").classList.toggle("hidden",!isAdmin);
 
 await load();
@@ -911,6 +965,7 @@ $("photosBtn").onclick=()=>{
 $("photoManager").classList.toggle("hidden");
 if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
 };
+$("renameAllPhotosBtn").onclick=renameAllExistingPhotos;
 $("photoFolder").addEventListener("change",event=>{
 selectedPhotoFiles=Array.from(event.target.files||[]).filter(f=>f.type.startsWith("image/"));
 $("photoStatus").textContent=`${selectedPhotoFiles.length} fotografías seleccionadas. Asigna cada una al artículo correcto.`;
