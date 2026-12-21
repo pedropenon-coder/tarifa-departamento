@@ -413,8 +413,10 @@ function updateBulkControls(){
   $("selectedCount").textContent=`${count} artículo${count===1?"":"s"} seleccionado${count===1?"":"s"}`;
   $("selectVisibleBtn").classList.toggle("hidden",!isAdmin);
   $("clearSelectionBtn").classList.toggle("hidden",!isAdmin||count===0);
-  $("bulkDeleteBtn").classList.toggle("hidden",!isAdmin||count===0);
-  $("bulkDeleteBtn").textContent=count?`Eliminar seleccionados (${count})`:"Eliminar seleccionados";
+  // El botón permanece visible para el administrador; se activa al marcar artículos.
+  $("bulkDeleteBtn").classList.toggle("hidden",!isAdmin);
+  $("bulkDeleteBtn").disabled=count===0;
+  $("bulkDeleteBtn").textContent=count?`Eliminar seleccionados (${count})`:"Eliminar seleccionados (0)";
 }
 
 function selectVisibleArticles(){
