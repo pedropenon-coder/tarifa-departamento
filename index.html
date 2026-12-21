@@ -7,7 +7,6 @@
 <title>Tarifa del departamento</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 
 <style>
 :root{--ink:#17243a;--muted:#69778d;--line:#e4e9f0;--blue:#2457d6;--bg:#f4f6fa}
@@ -31,38 +30,7 @@ label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
 .toolbar{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:12px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(245px,1fr));gap:15px}
 .card{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
-.photo{
-  height:185px;
-  background:#eef1f6;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  color:#8b96a8;
-  position:relative;
-  overflow:hidden;
-}
-
-.status-photo{
-  position:absolute;
-  bottom:5px;
-  right:5px;
-  padding:3px 6px;
-  border-radius:4px;
-  font-size:9px;
-  font-weight:bold;
-  color:white;
-  z-index:2;
-  letter-spacing:0.2px;
-  opacity:0.9;
-}
-
-.status-active{
-  background:#198754;
-}
-
-.status-low{
-  background:#dc3545;
-}
+.photo{height:185px;background:#eef1f6;display:flex;align-items:center;justify-content:center;color:#8b96a8}
 .photo img{width:100%;height:100%;object-fit:contain;background:#fff}
 .info{padding:14px}
 .info h3{font-size:15px;margin:0 0 8px;min-height:42px}
@@ -85,88 +53,17 @@ header{padding:14px 18px}
 main{padding:0 12px;margin:16px auto}
 h1{font-size:23px}
 }
-@page {
-    size: A4 landscape;
-    margin: 10mm;
-}
-
-@media print {
-
-    body {
-        background: white !important;
-        margin: 0 !important;
-        padding: 0 !important;
-    }
-
-    body * {
-        visibility: hidden !important;
-    }
-
-    #printArea,
-    #printArea * {
-        visibility: visible !important;
-    }
-
-    #printArea {
-        display: block !important;
-        position: absolute !important;
-        left: 0 !important;
-        top: 0 !important;
-        width: 100% !important;
-        background: white !important;
-        color: black !important;
-    }
-
-    .print-title {
-        font-size: 19px;
-        margin: 0 0 5px;
-    }
-
-    .print-sub {
-        font-size: 10px;
-        margin: 0 0 12px;
-    }
-
-    .print-table {
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 9px;
-        font-family: Arial, sans-serif;
-    }
-
-    .print-table th {
-        background: #2457d6 !important;
-        color: white !important;
-        padding: 6px 4px;
-        border: 1px solid #ccc;
-        text-align: left;
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
-    }
-
-    .print-table td {
-        padding: 4px;
-        border: 1px solid #ccc;
-        vertical-align: middle;
-    }
-
-    .print-table tr {
-        page-break-inside: avoid;
-    }
-
-    .print-photo-cell {
-        width: 65px;
-        min-width: 65px;
-        text-align: center;
-    }
-
-    .print-photo {
-        width: 55px;
-        height: 45px;
-        object-fit: contain;
-        display: block;
-        margin: auto;
-    }
+@media print{
+  body{background:#fff!important}
+  body *{visibility:hidden!important}
+  #printArea,#printArea *{visibility:visible!important}
+  #printArea{display:block!important;position:absolute;left:0;top:0;width:100%;padding:12px}
+  .print-table{width:100%;border-collapse:collapse;font-size:10px}
+  .print-table th,.print-table td{border:1px solid #bbb;padding:5px;text-align:left;vertical-align:top}
+  .print-table th{background:#edf1f8!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .print-title{font-size:20px;margin:0 0 5px}
+  .print-sub{font-size:11px;color:#555;margin:0 0 14px}
+  @page{size:A4 landscape;margin:12mm}
 }
 </style>
 </head>
@@ -310,7 +207,13 @@ const SUPABASE_ANON_KEY = "sb_publishable_f-fOxAAPqkjzqyTCqAvVyw_daFLrEQe";
 const ADMIN_EMAIL = "pedropenon@gmail.com";
 const BUCKET = "tarifa-articulos";
 
-const db = supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
+const db = supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{
+  auth:{
+    persistSession:true,
+    autoRefreshToken:true,
+    detectSessionInUrl:true
+  }
+});
 
 let rows=[];
 let editing=null;
@@ -336,30 +239,13 @@ return String(v??"").replace(/[&<>"']/g,c=>({
 
 function photoUrl(r){
 
+if(r.imagen && r.imagen.trim() !== ""){
+return r.imagen.trim();
+}
+
 if(r.imagen_storage_path){
 return db.storage.from(BUCKET)
 .getPublicUrl(r.imagen_storage_path).data.publicUrl;
-}
-
-if(r.imagen && r.imagen.trim() !== ""){
-
-const original=r.imagen.trim();
-
-if(original.includes("sharepoint.com")){
-try{
-const filename=decodeURIComponent(
-new URL(original).pathname.split("/").pop()
-);
-
-return db.storage.from(BUCKET)
-.getPublicUrl(filename).data.publicUrl;
-
-}catch(error){
-return "";
-}
-}
-
-return original;
 }
 
 return "";
@@ -367,40 +253,25 @@ return "";
 
 async function load(){
 
-  const count = $("count");
-  const cards = $("cards");
+$("count").textContent="Cargando artículos…";
 
-  count.textContent = "Cargando artículos…";
-  cards.innerHTML = "";
+const {data,error}=await db
+.from("tarifa_articulos")
+.select("*")
+.order("descripci_n",{ascending:true})
+.limit(3000);
 
-  try {
-
-    const { data, error } = await db
-      .from("tarifa_articulos")
-      .select("*")
-      .order("descripci_n", { ascending: true })
-      .limit(3000);
-
-    if (error) {
-      throw error;
-    }
-
-    rows = data || [];
-
-    fillFilters();
-    render();
-
-  } catch (error) {
-
-    console.error("Error cargando artículos:", error);
-
-    count.textContent =
-      "Error al cargar los artículos: " +
-      (error.message || "Error de conexión");
-
-  }
-
+if(error){
+$("count").textContent="No se han podido cargar los artículos: "+error.message;
+return;
 }
+
+rows=data||[];
+
+fillFilters();
+render();
+}
+
 function fillFilters(){
 
 for(const [id,key] of [
@@ -457,12 +328,8 @@ return `
 <div class="photo">
 ${img
 ? `<img loading="lazy" src="${safe(img)}"
-onerror="this.parentElement.querySelector('img').style.display='none'">`
-: `<span>Imagen no disponible</span>`}
-
-<span class="status-photo ${String(r.activo_baja||"").toLowerCase()==="activo"?"status-active":"status-low"}">
-${String(r.activo_baja||"").toLowerCase()==="activo"?"ACTIVO":"DE BAJA"}
-</span>
+onerror="this.parentElement.textContent='Imagen no disponible'">`
+: "Imagen no disponible"}
 </div>
 
 <div class="info">
@@ -485,9 +352,8 @@ EAN: ${safe(r.ean||"—")}
 </div>
 
 ${isAdmin
-? `<div class="cardfoot" style="display:flex; justify-content:flex-end; gap:8px;">
+? `<div class="cardfoot">
 <button class="secondary" onclick="editRow(${Number(r.id)})">Editar artículo</button>
-<button class="secondary" onclick="deleteRow(${Number(r.id)})">Eliminar artículo</button>
 </div>`
 : ""}
 
@@ -499,11 +365,7 @@ ${isAdmin
 }
 
 function openModal(r){
-  
-if(!isAdmin){
-alert("Solo el administrador puede crear o modificar artículos.");
-return;
-}
+
 editing=r||null;
 
 $("modalTitle").textContent=r?"Editar artículo":"Nuevo artículo";
@@ -536,218 +398,161 @@ window.editRow=id=>{
 const r=rows.find(x=>Number(x.id)===id);
 if(r)openModal(r);
 };
-window.deleteRow = async id => {
-  if (!isAdmin) {
-    alert("Solo el administrador puede eliminar artículos.");
-    return;
-  }
 
-  const r = rows.find(x => Number(x.id) === Number(id));
-  if (!r) return;
-
-  const nombre = r.descripci_n || `ID ${id}`;
-
-  if (!confirm(`¿Seguro que quieres eliminar este artículo?\n\n${nombre}\n\nEsta acción no se puede deshacer.`)) return;
-
-  const { error } = await db
-    .from("tarifa_articulos")
-    .delete()
-    .eq("id", id);
-
-  if (error) {
-    alert("No se ha podido eliminar el artículo:\n" + error.message);
-    return;
-  }
-
-  await load();
-  alert("Artículo eliminado correctamente.");
-};
 async function save(){
 
-if(!isAdmin){
-alert("Solo el administrador puede guardar cambios.");
-return;
-}
-$("saveBtn").disabled=true;
-$("saveMsg").textContent="Guardando…";
+const button=$("saveBtn");
+button.disabled=true;
+$("saveMsg").textContent="Comprobando acceso de administrador…";
 
 try{
+  // Refresca y valida la sesión antes de intentar escribir en Storage o en la tabla.
+  let {data:sessionData,error:sessionError}=await db.auth.getSession();
+  if(sessionError) throw sessionError;
 
-const obj={
-descripci_n:$("f_desc").value,
-ref_im:$("f_refim").value,
-ref_lm:$("f_reflm").value,
-ean:$("f_ean").value,
-ense_a:$("f_ense").value,
-familia:$("f_fam").value,
-gama:$("f_gama").value,
-color:$("f_color").value,
-c1_im:$("f_c1").value===""?null:Number($("f_c1").value),
-pvp:$("f_pvp").value===""?null:Number($("f_pvp").value),
-activo_baja:$("f_estado").value
-};
+  if(!sessionData.session){
+    throw new Error("No hay una sesión iniciada. Cierra sesión, vuelve a entrar como administrador y prueba de nuevo.");
+  }
 
-if(!editing){
-obj.id=rows.reduce((m,r)=>Math.max(m,Number(r.id)||0),0)+1;
+  const refreshed=await db.auth.refreshSession();
+  if(refreshed.error) throw refreshed.error;
+  const session=refreshed.data.session || sessionData.session;
+  const email=(session.user?.email||"").toLowerCase();
+
+  if(email!==ADMIN_EMAIL){
+    throw new Error("La sesión activa no corresponde al administrador autorizado ("+ADMIN_EMAIL+"). Cierra sesión y entra con esa cuenta.");
+  }
+
+  const obj={
+    descripci_n:$("f_desc").value,
+    ref_im:$("f_refim").value,
+    ref_lm:$("f_reflm").value,
+    ean:$("f_ean").value,
+    ense_a:$("f_ense").value,
+    familia:$("f_fam").value,
+    gama:$("f_gama").value,
+    color:$("f_color").value,
+    c1_im:$("f_c1").value===""?null:Number($("f_c1").value),
+    pvp:$("f_pvp").value===""?null:Number($("f_pvp").value),
+    activo_baja:$("f_estado").value
+  };
+
+  if(!editing){
+    obj.id=rows.reduce((m,r)=>Math.max(m,Number(r.id)||0),0)+1;
+  }
+
+  const file=$("f_image").files[0];
+  if(file){
+    if(!file.type.startsWith("image/")){
+      throw new Error("El archivo seleccionado no es una imagen.");
+    }
+    if(file.size>10*1024*1024){
+      throw new Error("La fotografía supera los 10 MB. Reduce su tamaño e inténtalo de nuevo.");
+    }
+
+    $("saveMsg").textContent="Subiendo fotografía…";
+    const cleanName=file.name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9._-]/g,"_");
+    const path=`${obj.id}/${Date.now()}-${cleanName}`;
+
+    // No usamos upsert: cada fotografía recibe una ruta nueva y solo requiere permiso INSERT.
+    const upload=await db.storage.from(BUCKET).upload(path,file,{
+      cacheControl:"3600",
+      upsert:false,
+      contentType:file.type
+    });
+
+    if(upload.error){
+      throw new Error("Supabase no ha permitido subir la fotografía: "+upload.error.message+". Comprueba que la política INSERT de storage.objects esté asignada al rol authenticated y que la sesión sea la del administrador.");
+    }
+
+    // La URL antigua tendría prioridad sobre Storage; se limpia para mostrar la foto recién subida.
+    obj.imagen=null;
+    obj.imagen_storage_path=path;
+  }
+
+  $("saveMsg").textContent="Guardando artículo…";
+  const result=editing
+    ? await db.from("tarifa_articulos").update(obj).eq("id",editing.id)
+    : await db.from("tarifa_articulos").insert(obj);
+
+  if(result.error){
+    throw new Error("La fotografía se ha subido, pero no se han podido guardar los datos del artículo: "+result.error.message);
+  }
+
+  $("editModal").classList.add("hidden");
+  await load();
+
+}catch(error){
+  $("saveMsg").textContent=error.message||"Error al guardar.";
+}finally{
+  button.disabled=false;
+}
 }
 
-const file=$("f_image").files[0];
 
-if(file){
+function printSelectedTariff(){
 
-const path=`${obj.id}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
+const selected=getFilteredRows();
 
-const up=await db.storage.from(BUCKET).upload(path,file,{upsert:true});
-
-if(up.error){
-$("saveMsg").textContent=up.error.message;
+if(!selected.length){
+alert("No hay artículos seleccionados para imprimir.");
 return;
 }
 
-obj.imagen_storage_path=path;
+const columns=[
+["Enseña","ense_a"],
+["Descripción","descripci_n"],
+["Ref. IM","ref_im"],
+["Ref. LM","ref_lm"],
+["Familia","familia"],
+["Color","color"],
+["EAN","ean"],
+["C1 IM","c1_im"],
+["PVP","pvp"],
+["Estado","activo_baja"]
+];
 
+const esc=v=>safe(v===null||v===undefined||v===""?"—":v);
+const date=new Date().toLocaleDateString("es-ES");
+
+$("printArea").innerHTML=`
+<h1 class="print-title">TARIFA DEPARTAMENTO</h1>
+<p class="print-sub">Tarifa seleccionada · ${date} · ${selected.length} artículos</p>
+<table class="print-table">
+<thead><tr>${columns.map(c=>`<th>${c[0]}</th>`).join("")}</tr></thead>
+<tbody>${selected.map(r=>`<tr>${columns.map(c=>{
+const value=r[c[1]];
+return `<td>${c[1]==="c1_im"||c[1]==="pvp"?esc(value===null||value===""?"—":Number(value).toLocaleString("es-ES",{minimumFractionDigits:2,maximumFractionDigits:2})+" €"):esc(value)}</td>`;
+}).join("")}</tr>`).join("")}</tbody>
+</table>`;
+
+$("printArea").classList.remove("hidden");
+window.print();
+$("printArea").classList.add("hidden");
 }
-
-const result=editing
-? await db.from("tarifa_articulos").update(obj).eq("id",editing.id)
-: await db.from("tarifa_articulos").insert(obj);
-
-if(result.error){
-$("saveMsg").textContent=result.error.message;
-}else{
-$("editModal").classList.add("hidden");
-await load();
-}
-
-}catch(error){
-$("saveMsg").textContent=error.message||"Error al guardar.";
-}finally{
-$("saveBtn").disabled=false;
-}
-
-}
-
-async function printSelectedTariff(){
-
-    const selected = getFilteredRows();
-
-    if(!selected.length){
-        alert("No hay artículos seleccionados para imprimir.");
-        return;
-    }
-
-    const columns = [
-        ["Fotografía","foto"],
-        ["Enseña","ense_a"],
-        ["Descripción","descripci_n"],
-        ["Ref. IM","ref_im"],
-        ["Ref. LM","ref_lm"],
-        ["Familia","familia"],
-        ["Color","color"],
-        ["EAN","ean"],
-        ["C1 IM","c1_im"],
-        ["PVP","pvp"],
-        ["Estado","activo_baja"]
-    ];
-
-    const esc = v => safe(
-        v===null || v===undefined || v==="" ? "—" : v
-    );
-
-    const date = new Date().toLocaleDateString("es-ES");
-
-    $("printArea").innerHTML = `
-    <h1 class="print-title">TARIFA DEPARTAMENTO</h1>
-    <p class="print-sub">Tarifa seleccionada · ${date} · ${selected.length} artículos</p>
-
-    <table class="print-table">
-    <thead>
-    <tr>${columns.map(c=>`<th>${c[0]}</th>`).join("")}</tr>
-    </thead>
-
-    <tbody>
-    ${selected.map(r=>`
-    <tr>
-    ${columns.map(c=>{
-
-        if(c[1]==="foto"){
-            const img = photoUrl(r);
-
-            return `<td class="print-photo-cell">
-            ${img ? `<img class="print-photo" src="${safe(img)}">` : "—"}
-            </td>`;
-        }
-
-        const value = r[c[1]];
-
-        return `<td>${
-            c[1]==="c1_im" || c[1]==="pvp"
-            ? esc(value===null || value==="" ? "—" :
-                Number(value).toLocaleString("es-ES",{
-                    minimumFractionDigits:2,
-                    maximumFractionDigits:2
-                })+" €")
-            : esc(value)
-        }</td>`;
-
-    }).join("")}
-    </tr>
-    `).join("")}
-    </tbody>
-    </table>
-    `;
-
-    $("printArea").classList.remove("hidden");
-
-    const images = [...$("printArea").querySelectorAll("img")];
-
-    await Promise.all(images.map(img=>new Promise(resolve=>{
-        if(img.complete){
-            resolve();
-        }else{
-            img.onload = resolve;
-            img.onerror = resolve;
-            setTimeout(resolve,5000);
-        }
-    })));
-
-    window.print();
-
-    $("printArea").classList.add("hidden");
-}
-
 
 function exportSelectedExcel(){
 
-  if(!window.XLSX){
-    alert("No se ha podido cargar el módulo Excel.");
-    return;
-  }
-
-  const selected=getFilteredRows();
-
-  if(!selected.length){
-    alert("No hay artículos seleccionados para exportar.");
-    return;
-  }
-
-  // Excluir únicamente los campos de fotografía
-  const excelRows=selected.map(r=>{
-    const row={...r};
-    delete row.imagen;
-    delete row.imagen_storage_path;
-    return row;
-  });
-
-  const ws=XLSX.utils.json_to_sheet(excelRows);
-  const wb=XLSX.utils.book_new();
-
-  XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
-
-  const today=new Date().toISOString().slice(0,10);
-
-  XLSX.writeFile(wb,`Tarifa_departamento_${today}.xlsx`);
+if(!window.XLSX){
+alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a internet y vuelve a intentarlo.");
+return;
 }
+
+const selected=getFilteredRows();
+if(!selected.length){
+alert("No hay artículos seleccionados para exportar.");
+return;
+}
+
+// Se exportan todas las columnas de la tabla para conservar la información
+// de cada artículo. La importación no modificará los campos de fotografía.
+const ws=XLSX.utils.json_to_sheet(selected);
+const wb=XLSX.utils.book_new();
+XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
+const today=new Date().toISOString().slice(0,10);
+XLSX.writeFile(wb,`Tarifa_departamento_${today}.xlsx`);
+}
+
 async function importModifiedExcel(file){
 
 if(!isAdmin){
@@ -903,9 +708,8 @@ if(error)throw error;
 await showSession(data.session);
 
 db.auth.onAuthStateChange((_event,session)=>{
-  setTimeout(()=>{
-    showSession(session);
-  },0);
+  // No se espera dentro del callback de Supabase para evitar bloquear el gestor de sesión.
+  setTimeout(()=>showSession(session),0);
 });
 
 }catch(error){
