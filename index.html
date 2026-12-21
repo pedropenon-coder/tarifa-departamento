@@ -38,6 +38,10 @@ label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
 .price{font-size:20px;font-weight:750;margin-top:9px}
 .badge{display:inline-block;background:#eef3ff;color:#3159b7;padding:4px 8px;border-radius:20px;font-size:11px}
 .cardfoot{padding:0 14px 14px;margin-top:auto}
+.select-row{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:13px;color:var(--muted)}
+.select-row input{width:18px;height:18px;accent-color:var(--blue)}
+.bulkbar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:11px 13px;background:#f4f7ff;border:1px solid #dce5ff;border-radius:10px;margin-top:14px}
+.bulkbar .status{font-weight:650;color:#3159b7}
 .hidden{display:none!important}
 .photo-tool-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
 .photo-tool-card img{width:100%;height:145px;object-fit:contain;background:#f4f6fa;border-radius:8px}
@@ -152,6 +156,9 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div class="actions">
 <span id="count" class="status">Cargando artículos…</span>
 <button id="addBtn" class="hidden">+ Nuevo artículo</button>
+<button id="selectVisibleBtn" class="secondary hidden">Seleccionar todos los visibles</button>
+<button id="clearSelectionBtn" class="secondary hidden">Quitar selección</button>
+<button id="bulkDeleteBtn" class="hidden" style="background:#b42318">Eliminar seleccionados</button>
 <button id="photosBtn" class="hidden">Gestionar fotografías</button>
 <button id="refresh" class="secondary">Actualizar</button>
 <button id="printBtn" class="secondary">Imprimir / Crear PDF</button>
@@ -171,6 +178,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div id="photoGallery" class="cards" style="margin-top:16px"></div>
 </section>
 
+<div id="selectionStatus" class="bulkbar hidden"><span id="selectedCount" class="status">0 artículos seleccionados</span><span class="status">La eliminación es permanente.</span></div>
 <div id="cards" class="cards"></div>
 
 </section>
@@ -242,6 +250,7 @@ let rows=[];
 let editing=null;
 let isAdmin=false;
 let selectedPhotoFiles=[];
+let selectedArticleIds=new Set();
 
 const $=id=>document.getElementById(id);
 
@@ -291,7 +300,8 @@ return;
 }
 
 rows=data||[];
-
+selectedArticleIds.clear();
+updateBulkControls();
 fillFilters();
 render();
 }
@@ -358,6 +368,7 @@ onerror="this.parentElement.textContent='Imagen no disponible'">`
 
 <div class="info">
 
+${isAdmin ? `<label class="select-row"><input type="checkbox" ${selectedArticleIds.has(String(r.id))?"checked":""} onchange="toggleArticleSelection(${JSON.stringify(String(r.id))},this.checked)"> Seleccionar para eliminar</label>` : ""}
 <span class="badge">${safe(r.ense_a||"Sin enseña")}</span>
 
 <h3>${safe(r.descripci_n||"Artículo sin descripción")}</h3>
@@ -386,7 +397,62 @@ ${isAdmin
 `;
 
 }).join("");
+updateBulkControls();
 
+}
+
+window.toggleArticleSelection=(id,checked)=>{
+  if(checked)selectedArticleIds.add(String(id));
+  else selectedArticleIds.delete(String(id));
+  updateBulkControls();
+};
+
+function updateBulkControls(){
+  const count=selectedArticleIds.size;
+  $("selectionStatus").classList.toggle("hidden",!isAdmin||count===0);
+  $("selectedCount").textContent=`${count} artículo${count===1?"":"s"} seleccionado${count===1?"":"s"}`;
+  $("selectVisibleBtn").classList.toggle("hidden",!isAdmin);
+  $("clearSelectionBtn").classList.toggle("hidden",!isAdmin||count===0);
+  $("bulkDeleteBtn").classList.toggle("hidden",!isAdmin||count===0);
+  $("bulkDeleteBtn").textContent=count?`Eliminar seleccionados (${count})`:"Eliminar seleccionados";
+}
+
+function selectVisibleArticles(){
+  if(!isAdmin)return;
+  getFilteredRows().forEach(r=>selectedArticleIds.add(String(r.id)));
+  render();
+}
+
+function clearArticleSelection(){
+  selectedArticleIds.clear();
+  render();
+}
+
+async function deleteSelectedArticles(){
+  if(!isAdmin){alert("Solo el administrador puede eliminar artículos.");return;}
+  const ids=[...selectedArticleIds];
+  if(!ids.length){alert("Selecciona primero los artículos que quieres eliminar.");return;}
+  const {data:sessionData,error:sessionError}=await db.auth.getSession();
+  if(sessionError||!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL){
+    alert("La sesión no corresponde al administrador autorizado. Vuelve a iniciar sesión.");return;
+  }
+  const names=rows.filter(r=>ids.includes(String(r.id))).map(r=>r.descripci_n||`ID ${r.id}`);
+  const preview=names.slice(0,8).map(n=>"• "+n).join("\n");
+  const extra=names.length>8?`\n… y ${names.length-8} más`:"";
+  if(!confirm(`Vas a eliminar definitivamente ${ids.length} artículo(s):\n\n${preview}${extra}\n\nEsta acción no se puede deshacer. ¿Continuar?`))return;
+  const button=$("bulkDeleteBtn");
+  button.disabled=true;button.textContent="Eliminando…";
+  try{
+    const {error}=await db.from(currentTable).delete().in("id",ids);
+    if(error)throw error;
+    selectedArticleIds.clear();
+    await load();
+    alert(`${ids.length} artículo(s) eliminado(s) correctamente.`);
+  }catch(error){
+    alert("No se han podido eliminar los artículos:\n"+(error.message||error));
+  }finally{
+    button.disabled=false;updateBulkControls();
+  }
 }
 
 function openModal(r){
@@ -799,6 +865,9 @@ const file=event.target.files[0];
 if(file)importModifiedExcel(file);
 });
 $("addBtn").onclick=()=>openModal(null);
+$("selectVisibleBtn").onclick=selectVisibleArticles;
+$("clearSelectionBtn").onclick=clearArticleSelection;
+$("bulkDeleteBtn").onclick=deleteSelectedArticles;
 $("photosBtn").onclick=()=>{
 $("photoManager").classList.toggle("hidden");
 if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
