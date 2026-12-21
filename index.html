@@ -756,7 +756,7 @@ if(!selectedPhotoFiles.length){gallery.innerHTML="";return;}
 const options=rows.slice().sort((a,b)=>String(a.descripci_n||"").localeCompare(String(b.descripci_n||""),"es"));
 gallery.innerHTML=selectedPhotoFiles.map((file,index)=>{
 const preview=URL.createObjectURL(file);
-const choices=options.map(r=>`<option value="${safe(r.id)}">${safe(r.ref_im||r.ref_lm||r.id)} — ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
+const choices=options.map(r=>`<option value="${safe(r.id)}">IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
 return `<article class="photo-tool-card" data-photo-index="${index}">
 <img src="${preview}" alt="Vista previa" loading="lazy">
 <div class="filename">${safe(file.name)}</div>
@@ -775,7 +775,7 @@ const current=select.value;
 const matches=rows.filter(r=>[
  r.ref_im,r.ref_lm,r.descripci_n,r.ean,r.familia
 ].some(v=>String(v??"").toLocaleLowerCase("es").includes(q)));
-select.innerHTML='<option value="">Selecciona un artículo…</option>'+matches.map(r=>`<option value="${safe(r.id)}">${safe(r.ref_im||r.ref_lm||r.id)} — ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
+select.innerHTML='<option value="">Selecciona un artículo…</option>'+matches.map(r=>`<option value="${safe(r.id)}">IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
 if(matches.some(r=>String(r.id)===current))select.value=current;
 };
 
@@ -797,11 +797,22 @@ const cleanName=cleanStorageName(file.name);
 const path=`${currentTable}/${id}/${Date.now()}-${cleanName}`;
 const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type});
 if(upload.error)throw new Error("Error al subir a Supabase: "+upload.error.message);
-const update=await db.from(currentTable).update({imagen:null,imagen_storage_path:path}).eq("id",id);
-if(update.error){await db.storage.from(BUCKET).remove([path]);throw new Error("La foto se subió, pero no se pudo asociar al artículo: "+update.error.message);}
-const row=rows.find(r=>String(r.id)===String(id));
-if(row){row.imagen=null;row.imagen_storage_path=path;}
-result.textContent="Fotografía asignada correctamente ✓";
+// Exigimos que Supabase devuelva el artículo actualizado: un UPDATE sin filas
+// puede parecer correcto cuando el ID no coincide o falta permiso de escritura.
+const update=await db.from(currentTable)
+  .update({imagen:null,imagen_storage_path:path})
+  .eq("id",id)
+  .select("id,ref_im,ref_lm,descripci_n,imagen_storage_path");
+if(update.error){
+  await db.storage.from(BUCKET).remove([path]);
+  throw new Error("La foto se ha subido, pero Supabase no ha podido asociarla: "+update.error.message);
+}
+if(!update.data||update.data.length!==1){
+  await db.storage.from(BUCKET).remove([path]);
+  throw new Error("No se ha modificado ningún artículo. Comprueba que has elegido la referencia correcta y que tu cuenta tiene permiso para modificar la tabla "+currentTable+".");
+}
+const assigned=update.data[0];
+result.textContent=`Asignada a IM ${assigned.ref_im||"—"} / LM ${assigned.ref_lm||"—"} ✓`;
 await load();
 }catch(error){result.textContent=error.message||"No se pudo asignar la fotografía.";}
 finally{button.disabled=false;}
