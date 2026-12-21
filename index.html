@@ -49,6 +49,9 @@ label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
 .photo-tool-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
 .photo-tool-card img{width:100%;height:145px;object-fit:contain;background:#f4f6fa;border-radius:8px}
 .photo-tool-card .filename{font-size:12px;overflow-wrap:anywhere;margin:8px 0;color:var(--muted)}
+.storage-photo-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+.storage-photo-card img{width:100%;height:145px;object-fit:contain;background:#f4f6fa;border-radius:8px}
+.storage-photo-card .path{font-size:11px;color:var(--muted);overflow-wrap:anywhere;margin:7px 0}
 .status{color:var(--muted);font-size:13px}
 .modal{position:fixed;inset:0;background:#10182788;display:grid;place-items:center;padding:18px;z-index:10}
 .dialog{background:#fff;border-radius:16px;padding:22px;width:min(760px,100%);max-height:92vh;overflow:auto}
@@ -173,13 +176,19 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 
 <section id="photoManager" class="panel hidden">
 <h2 style="margin:0 0 6px">Gestor de fotografías</h2>
-<p class="sub">Selecciona la carpeta de imágenes. Después, identifica el artículo de cada fotografía y pulsa «Asignar y subir».</p>
+<p class="sub">Consulta las fotografías que ya están guardadas, cambia sus nombres individualmente y sube nuevas imágenes asociándolas a su artículo.</p>
 <div class="actions">
 <input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
-<span id="photoStatus" class="status">Las fotografías se subirán al almacenamiento público de Supabase.</span>
-<button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas las fotos con el ID</button>
+<button id="loadStoragePhotosBtn" type="button">Mostrar fotos de Supabase</button>
+<button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas con el ID</button>
+<span id="photoStatus" class="status">Las fotos existentes se mostrarán al pulsar «Mostrar fotos de Supabase».</span>
 </div>
-<div id="photoGallery" class="cards" style="margin-top:16px"></div>
+<h3 style="margin:22px 0 8px">Fotografías guardadas en Supabase</h3>
+<p class="sub">Puedes cambiar el nombre de cada archivo. Si está asignado a un artículo, también se actualizará su ruta en la tarifa.</p>
+<div id="storagePhotoGallery" class="cards" style="margin-top:14px"></div>
+<h3 style="margin:26px 0 8px">Subir fotografías nuevas</h3>
+<p class="sub">Selecciona una carpeta o varias imágenes, elige el artículo correspondiente y pulsa «Asignar y subir».</p>
+<div id="photoGallery" class="cards" style="margin-top:14px"></div>
 </section>
 
 <div id="selectionStatus" class="bulkbar hidden"><span id="selectedCount" class="status">0 artículos seleccionados</span><span class="status">La eliminación es permanente.</span></div>
@@ -753,6 +762,85 @@ return String(name||"foto").normalize("NFD").replace(/[\u0300-\u036f]/g,"").repl
 
 // Migra las fotografías que ya están vinculadas en ambas tarifas.
 // El archivo queda como <tabla>/<ID>.<extensión> y se actualiza la ruta en la fila.
+// Recorre todas las carpetas del bucket y devuelve los archivos de imagen.
+async function listStorageImages(folder="", collected=[]){
+  let offset=0;
+  while(true){
+    const {data,error}=await db.storage.from(BUCKET).list(folder,{limit:100,offset,sortBy:{column:"name",order:"asc"}});
+    if(error)throw new Error("No se pudo leer Storage: "+error.message);
+    for(const item of (data||[])){
+      const path=folder?folder+"/"+item.name:item.name;
+      if(item.id===null && !item.metadata){
+        await listStorageImages(path,collected);
+      }else if(/\.(jpe?g|png|gif|webp|bmp|avif)$/i.test(item.name)){
+        collected.push({name:item.name,path,metadata:item.metadata||{}});
+      }
+    }
+    if(!data||data.length<100)break;
+    offset+=100;
+  }
+  return collected;
+}
+
+async function loadStoragePhotos(){
+  if(!isAdmin){alert("Solo el administrador puede gestionar fotografías.");return;}
+  const button=$("loadStoragePhotosBtn"), gallery=$("storagePhotoGallery"), status=$("photoStatus");
+  button.disabled=true; status.textContent="Buscando fotografías en Supabase…";
+  gallery.innerHTML="";
+  try{
+    const files=await listStorageImages();
+    if(!files.length){gallery.innerHTML='<p class="status">No se han encontrado fotografías en el bucket.</p>';status.textContent="No hay fotografías en Storage.";return;}
+    gallery.innerHTML=files.map((f,i)=>{
+      const url=db.storage.from(BUCKET).getPublicUrl(f.path).data.publicUrl;
+      const base=f.name.replace(/\.[^.]+$/,"");
+      const ext=(f.name.match(/\.[^.]+$/)||[""])[0];
+      return `<article class="storage-photo-card">
+        <img src="${safe(url)}" alt="${safe(f.name)}" loading="lazy" onerror="this.alt='No se pudo cargar la vista previa'">
+        <div class="filename"><strong>${safe(f.name)}</strong></div>
+        <div class="path">${safe(f.path)}</div>
+        <label>Nuevo nombre (sin extensión)</label>
+        <input id="storageRename_${i}" value="${safe(base)}" maxlength="120">
+        <div class="actions"><button type="button" id="storageRenameBtn_${i}" onclick="renameStoragePhoto(${i})">Guardar nombre</button><span id="storageRenameMsg_${i}" class="status"></span></div>
+        <input type="hidden" id="storagePath_${i}" value="${safe(f.path)}">
+        <input type="hidden" id="storageExt_${i}" value="${safe(ext)}">
+      </article>`;
+    }).join("");
+    status.textContent=`${files.length} fotografías encontradas en Supabase.`;
+  }catch(error){status.textContent=error.message||String(error);gallery.innerHTML='<p class="status">No se pudo cargar el listado. Comprueba los permisos de lectura de Storage.</p>';}
+  finally{button.disabled=false;}
+}
+
+window.renameStoragePhoto=async index=>{
+  if(!isAdmin){alert("Solo el administrador puede renombrar fotografías.");return;}
+  const button=$("storageRenameBtn_"+index), msg=$("storageRenameMsg_"+index);
+  const oldPath=$("storagePath_"+index).value;
+  const extension=$("storageExt_"+index).value;
+  const newBase=cleanStorageName($("storageRename_"+index).value.trim()).replace(/\.[^.]+$/,"");
+  if(!newBase){msg.textContent="Escribe un nombre válido.";return;}
+  const folder=oldPath.includes("/")?oldPath.slice(0,oldPath.lastIndexOf("/")):"";
+  const newPath=(folder?folder+"/":"")+newBase+extension;
+  if(newPath===oldPath){msg.textContent="El nombre no ha cambiado.";return;}
+  if(!confirm(`¿Renombrar ${oldPath} como ${newPath}?`))return;
+  button.disabled=true;msg.textContent="Renombrando…";
+  try{
+    const move=await db.storage.from(BUCKET).move(oldPath,newPath);
+    if(move.error)throw new Error("Supabase no pudo cambiar el nombre: "+move.error.message);
+    let updated=0;
+    for(const table of ["tarifa_articulos","tarifa_a_medida"]){
+      const result=await db.from(table).update({imagen_storage_path:newPath}).eq("imagen_storage_path",oldPath).select("id");
+      if(result.error){
+        await db.storage.from(BUCKET).move(newPath,oldPath);
+        throw new Error(`El archivo se movió, pero no se pudo actualizar ${table}: ${result.error.message}. Se intentó restaurar el nombre anterior.`);
+      }
+      updated+=(result.data||[]).length;
+    }
+    msg.textContent=`Nombre cambiado ✓ (${updated} asignaciones actualizadas)`;
+    await loadStoragePhotos();
+    await load();
+  }catch(error){msg.textContent=error.message||String(error);}
+  finally{button.disabled=false;}
+};
+
 async function renameAllExistingPhotos(){
   const button=$("renameAllPhotosBtn");
   if(!isAdmin){alert("Solo el administrador puede renombrar fotografías.");return;}
@@ -846,8 +934,8 @@ try{
 const {data:sessionData,error:sessionError}=await db.auth.getSession();
 if(sessionError)throw sessionError;
 if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL)throw new Error("Inicia sesión con la cuenta administradora.");
-const cleanName=cleanStorageName(file.name);
-const path=`${currentTable}/${id}/${Date.now()}-${cleanName}`;
+const extension=(file.name.match(/\.[^.]+$/)||[""])[0].toLowerCase() || ".jpg";
+const path=`${currentTable}/${id}${extension}`;
 const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type});
 if(upload.error)throw new Error("Error al subir a Supabase: "+upload.error.message);
 // Exigimos que Supabase devuelva el artículo actualizado: un UPDATE sin filas
@@ -966,6 +1054,7 @@ $("photoManager").classList.toggle("hidden");
 if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
 };
 $("renameAllPhotosBtn").onclick=renameAllExistingPhotos;
+$("loadStoragePhotosBtn").onclick=loadStoragePhotos;
 $("photoFolder").addEventListener("change",event=>{
 selectedPhotoFiles=Array.from(event.target.files||[]).filter(f=>f.type.startsWith("image/"));
 $("photoStatus").textContent=`${selectedPhotoFiles.length} fotografías seleccionadas. Asigna cada una al artículo correcto.`;
