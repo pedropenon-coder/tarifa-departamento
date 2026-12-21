@@ -39,6 +39,9 @@ label{display:block;font-size:12px;color:var(--muted);margin:0 0 5px}
 .badge{display:inline-block;background:#eef3ff;color:#3159b7;padding:4px 8px;border-radius:20px;font-size:11px}
 .cardfoot{padding:0 14px 14px;margin-top:auto}
 .hidden{display:none!important}
+.photo-tool-card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}
+.photo-tool-card img{width:100%;height:145px;object-fit:contain;background:#f4f6fa;border-radius:8px}
+.photo-tool-card .filename{font-size:12px;overflow-wrap:anywhere;margin:8px 0;color:var(--muted)}
 .status{color:var(--muted);font-size:13px}
 .modal{position:fixed;inset:0;background:#10182788;display:grid;place-items:center;padding:18px;z-index:10}
 .dialog{background:#fff;border-radius:16px;padding:22px;width:min(760px,100%);max-height:92vh;overflow:auto}
@@ -149,6 +152,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div class="actions">
 <span id="count" class="status">Cargando artículos…</span>
 <button id="addBtn" class="hidden">+ Nuevo artículo</button>
+<button id="photosBtn" class="hidden">Gestionar fotografías</button>
 <button id="refresh" class="secondary">Actualizar</button>
 <button id="printBtn" class="secondary">Imprimir / Crear PDF</button>
 <button id="exportExcelBtn" class="secondary">Descargar tarifa en Excel</button>
@@ -156,6 +160,16 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <input id="excelFile" type="file" accept=".xlsx,.xls" class="hidden">
 </div>
 </div>
+
+<section id="photoManager" class="panel hidden">
+<h2 style="margin:0 0 6px">Gestor de fotografías</h2>
+<p class="sub">Selecciona la carpeta de imágenes. Después, identifica el artículo de cada fotografía y pulsa «Asignar y subir».</p>
+<div class="actions">
+<input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
+<span id="photoStatus" class="status">Las fotografías se subirán al almacenamiento público de Supabase.</span>
+</div>
+<div id="photoGallery" class="cards" style="margin-top:16px"></div>
+</section>
 
 <div id="cards" class="cards"></div>
 
@@ -224,8 +238,7 @@ const db = supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY,{
 let rows=[];
 let editing=null;
 let isAdmin=false;
-let currentTable="tarifa_articulos";
-let currentTariffName="Tarifa general";
+let selectedPhotoFiles=[];
 
 const $=id=>document.getElementById(id);
 
@@ -636,6 +649,67 @@ input.value="";
 }
 }
 
+function cleanStorageName(name){
+return String(name||"foto").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9._-]/g,"_");
+}
+
+function renderPhotoGallery(){
+const gallery=$("photoGallery");
+if(!selectedPhotoFiles.length){gallery.innerHTML="";return;}
+const options=rows.slice().sort((a,b)=>String(a.descripci_n||"").localeCompare(String(b.descripci_n||""),"es"));
+gallery.innerHTML=selectedPhotoFiles.map((file,index)=>{
+const preview=URL.createObjectURL(file);
+const choices=options.map(r=>`<option value="${safe(r.id)}">${safe(r.ref_im||r.ref_lm||r.id)} — ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
+return `<article class="photo-tool-card" data-photo-index="${index}">
+<img src="${preview}" alt="Vista previa" loading="lazy">
+<div class="filename">${safe(file.name)}</div>
+<label>Artículo al que pertenece</label>
+<input class="photo-article-search" placeholder="Filtrar por referencia o descripción" oninput="filterPhotoArticles(${index},this.value)">
+<select id="photoArticle_${index}"><option value="">Selecciona un artículo…</option>${choices}</select>
+<div class="actions"><button id="photoUpload_${index}" onclick="assignPhoto(${index})">Asignar y subir</button><span id="photoResult_${index}" class="status"></span></div>
+</article>`;
+}).join("");
+}
+
+window.filterPhotoArticles=(index,term)=>{
+const select=$("photoArticle_"+index);
+const q=String(term||"").toLocaleLowerCase("es");
+const current=select.value;
+const matches=rows.filter(r=>[
+ r.ref_im,r.ref_lm,r.descripci_n,r.ean,r.familia
+].some(v=>String(v??"").toLocaleLowerCase("es").includes(q)));
+select.innerHTML='<option value="">Selecciona un artículo…</option>'+matches.map(r=>`<option value="${safe(r.id)}">${safe(r.ref_im||r.ref_lm||r.id)} — ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
+if(matches.some(r=>String(r.id)===current))select.value=current;
+};
+
+window.assignPhoto=async index=>{
+if(!isAdmin){alert("Solo el administrador puede asignar fotografías.");return;}
+const file=selectedPhotoFiles[index];
+const id=$("photoArticle_"+index).value;
+const button=$("photoUpload_"+index);
+const result=$("photoResult_"+index);
+if(!file||!id){result.textContent="Selecciona primero un artículo.";return;}
+if(!file.type.startsWith("image/")){result.textContent="El archivo no es una imagen.";return;}
+if(file.size>10*1024*1024){result.textContent="Máximo 10 MB por imagen.";return;}
+button.disabled=true;result.textContent="Subiendo…";
+try{
+const {data:sessionData,error:sessionError}=await db.auth.getSession();
+if(sessionError)throw sessionError;
+if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL)throw new Error("Inicia sesión con la cuenta administradora.");
+const cleanName=cleanStorageName(file.name);
+const path=`${currentTable}/${id}/${Date.now()}-${cleanName}`;
+const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type});
+if(upload.error)throw new Error("Error al subir a Supabase: "+upload.error.message);
+const update=await db.from(currentTable).update({imagen:null,imagen_storage_path:path}).eq("id",id);
+if(update.error){await db.storage.from(BUCKET).remove([path]);throw new Error("La foto se subió, pero no se pudo asociar al artículo: "+update.error.message);}
+const row=rows.find(r=>String(r.id)===String(id));
+if(row){row.imagen=null;row.imagen_storage_path=path;}
+result.textContent="Fotografía asignada correctamente ✓";
+await load();
+}catch(error){result.textContent=error.message||"No se pudo asignar la fotografía.";}
+finally{button.disabled=false;}
+};
+
 async function showSession(session){
 
 isAdmin=!!session &&
@@ -652,6 +726,7 @@ $("who").textContent=isAdmin
 : "Consulta pública";
 
 $("addBtn").classList.toggle("hidden",!isAdmin);
+$("photosBtn").classList.toggle("hidden",!isAdmin);
 $("importExcelBtn").classList.toggle("hidden",!isAdmin);
 
 await load();
@@ -721,6 +796,15 @@ const file=event.target.files[0];
 if(file)importModifiedExcel(file);
 });
 $("addBtn").onclick=()=>openModal(null);
+$("photosBtn").onclick=()=>{
+$("photoManager").classList.toggle("hidden");
+if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
+};
+$("photoFolder").addEventListener("change",event=>{
+selectedPhotoFiles=Array.from(event.target.files||[]).filter(f=>f.type.startsWith("image/"));
+$("photoStatus").textContent=`${selectedPhotoFiles.length} fotografías seleccionadas. Asigna cada una al artículo correcto.`;
+renderPhotoGallery();
+});
 $("saveBtn").onclick=save;
 
 $("cancelBtn").onclick=()=>
