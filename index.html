@@ -688,14 +688,18 @@ alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a interne
 return;
 }
 
-const selected=getFilteredRows();
+const selected=rows;
 if(!selected.length){
-alert("No hay artículos seleccionados para exportar.");
+alert("No hay artículos cargados para exportar.");
+return;
+}
+if(selected.length>=3000){
+alert("La tarifa alcanza el límite de carga de 3.000 artículos. No exportes todavía: hay que ampliar la carga para evitar una sincronización incompleta.");
 return;
 }
 
-// Se exportan todas las columnas de la tabla para conservar la información
-// de cada artículo. La importación no modificará los campos de fotografía.
+// Se exporta la tarifa completa, no solo los artículos visibles tras aplicar filtros.
+// La importación compara este listado completo con Supabase.
 const ws=XLSX.utils.json_to_sheet(selected);
 const wb=XLSX.utils.book_new();
 XLSX.utils.book_append_sheet(wb,ws,"Tarifa");
@@ -704,91 +708,66 @@ XLSX.writeFile(wb,`${currentTable}_${today}.xlsx`);
 }
 
 async function importModifiedExcel(file){
-
-if(!isAdmin){
-alert("Solo el administrador puede subir una tarifa modificada.");
-return;
-}
-if(!window.XLSX){
-alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a internet.");
-return;
-}
+if(!isAdmin){alert("Solo el administrador puede subir una tarifa modificada.");return;}
+if(!window.XLSX){alert("No se ha podido cargar el módulo Excel. Comprueba la conexión a internet.");return;}
 if(!file)return;
-
-const input=$("excelFile");
-const button=$("importExcelBtn");
+const input=$("excelFile"),button=$("importExcelBtn");
 let status=$("excelImportStatus");
-if(!status){
- status=document.createElement("span");
- status.id="excelImportStatus";
- status.className="status";
- button.insertAdjacentElement("afterend",status);
-}
-button.disabled=true;
-status.textContent="Leyendo Excel…";
-
+if(!status){status=document.createElement("span");status.id="excelImportStatus";status.className="status";button.insertAdjacentElement("afterend",status);}
+button.disabled=true;status.textContent="Leyendo Excel…";
 try{
-const buffer=await file.arrayBuffer();
-const workbook=XLSX.read(buffer,{type:"array",cellDates:false});
-if(!workbook.SheetNames.length)throw new Error("El archivo no contiene ninguna hoja.");
-const sheet=workbook.Sheets[workbook.SheetNames[0]];
-const imported=XLSX.utils.sheet_to_json(sheet,{defval:null,raw:true});
-
-if(!imported.length)throw new Error("El Excel no contiene filas de artículos.");
-if(!Object.prototype.hasOwnProperty.call(imported[0],"id")){
-throw new Error("No encuentro la columna id. Descarga primero la tarifa desde esta web y conserva esa columna.");
-}
-
-const protectedFields=new Set(["id","imagen","imagen_storage_path","actualizado_en"]);
-const validIds=new Set(rows.map(r=>String(r.id)));
-const jobs=[];
-let skipped=0;
-for(const line of imported){
- const id=String(line.id??"").trim();
- if(!id||!validIds.has(id)){skipped++;continue;}
- const changes={};
- for(const [key,value] of Object.entries(line)){
-  if(protectedFields.has(key))continue;
-  if(!Object.prototype.hasOwnProperty.call(rows.find(r=>String(r.id)===id)||{},key))continue;
-  changes[key]=value===""?null:value;
+ const buffer=await file.arrayBuffer();
+ const workbook=XLSX.read(buffer,{type:"array",cellDates:false});
+ if(!workbook.SheetNames.length)throw new Error("El archivo no contiene ninguna hoja.");
+ const sheet=workbook.Sheets[workbook.SheetNames[0]];
+ const imported=XLSX.utils.sheet_to_json(sheet,{defval:null,raw:true});
+ if(!imported.length)throw new Error("El Excel no contiene artículos. Para evitar borrar toda la tarifa por error, no se ha realizado ningún cambio.");
+ if(!Object.prototype.hasOwnProperty.call(imported[0],"id"))throw new Error("No encuentro la columna id. Descarga la tarifa desde esta web y conserva esa columna.");
+ if(rows.length>=3000)throw new Error("La aplicación solo ha cargado 3.000 artículos. No se puede sincronizar con seguridad hasta ampliar ese límite.");
+ const protectedFields=new Set(["id","imagen","imagen_storage_path","actualizado_en"]);
+ const existingById=new Map(rows.map(r=>[String(r.id),r]));
+ const importedIds=new Set(),jobs=[];let skipped=0;
+ for(const line of imported){
+  const id=String(line.id??"").trim();
+  if(!id){skipped++;continue;}
+  if(importedIds.has(id))throw new Error(`El ID ${id} aparece más de una vez en el Excel. Corrige los duplicados antes de importar.`);
+  importedIds.add(id);
+  if(!existingById.has(id))throw new Error(`El ID ${id} no pertenece a la tarifa abierta. No se ha modificado nada.`);
+  const original=existingById.get(id),changes={};
+  for(const [key,value] of Object.entries(line)){
+   if(protectedFields.has(key)||!Object.prototype.hasOwnProperty.call(original,key))continue;
+   changes[key]=value===""?null:value;
+  }
+  if(Object.keys(changes).length)jobs.push({id,changes});else skipped++;
  }
- if(!Object.keys(changes).length){skipped++;continue;}
- jobs.push({id,changes});
-}
-if(!jobs.length)throw new Error("No hay filas válidas para actualizar. Comprueba que el Excel conserva la columna id y que corresponde a la tarifa abierta.");
-
-let updated=0;
-let failures=[];
-const concurrency=8;
-for(let i=0;i<jobs.length;i+=concurrency){
- const batch=jobs.slice(i,i+concurrency);
- const results=await Promise.all(batch.map(async job=>{
-  const {error}=await db.from(currentTable).update(job.changes).eq("id",job.id);
-  return {id:job.id,error};
- }));
- for(const result of results){
-  if(result.error)failures.push(`ID ${result.id}: ${result.error.message}`);
-  else updated++;
+ const idsToDelete=rows.map(r=>String(r.id)).filter(id=>!importedIds.has(id));
+ const ok=confirm(`SINCRONIZAR ${currentTariffName}\n\nArtículos en Excel: ${importedIds.size}\nArtículos que se actualizarán: ${jobs.length}\nArtículos que se ELIMINARÁN de Supabase: ${idsToDelete.length}\n\nLas fotografías de los artículos conservados no se modificarán.\n\n¿Confirmas la sincronización?`);
+ if(!ok){status.textContent="Importación cancelada.";return;}
+ let updated=0;const failures=[];const concurrency=8;
+ for(let i=0;i<jobs.length;i+=concurrency){
+  const batch=jobs.slice(i,i+concurrency);
+  const results=await Promise.all(batch.map(async job=>{const {error}=await db.from(currentTable).update(job.changes).eq("id",job.id);return {id:job.id,error};}));
+  for(const result of results){if(result.error)failures.push(`ID ${result.id}: ${result.error.message}`);else updated++;}
+  status.textContent=`Actualizando: ${Math.min(i+batch.length,jobs.length)} de ${jobs.length}…`;
  }
- status.textContent=`Actualizando Excel: ${Math.min(i+batch.length,jobs.length)} de ${jobs.length}…`;
-}
-
-status.textContent="Actualizando listado…";
-await load();
-if(failures.length){
- alert(`Importación finalizada con incidencias.\nActualizados: ${updated}\nErrores: ${failures.length}\nFilas omitidas: ${skipped}\n\nPrimeros errores:\n${failures.slice(0,8).join("\n")}`);
-}else{
- alert(`Importación terminada.\nArtículos actualizados: ${updated}\nFilas omitidas: ${skipped}\n\nLas fotografías y los identificadores se han conservado.`);
-}
-status.textContent=`Importación finalizada: ${updated} actualizados.`;
-
-}catch(error){
-status.textContent="Error en la importación.";
-alert("No se ha podido importar el Excel:\n"+(error.message||error));
-}finally{
-button.disabled=false;
-input.value="";
-}
+ if(failures.length){
+  await load();
+  alert(`No se han eliminado artículos porque hubo errores al actualizar.\nActualizados: ${updated}\nErrores: ${failures.length}\n\n${failures.slice(0,8).join("\n")}`);
+  status.textContent="Sincronización incompleta: revisa los errores.";return;
+ }
+ let deleted=0;
+ for(let i=0;i<idsToDelete.length;i+=100){
+  const batch=idsToDelete.slice(i,i+100);
+  const {error}=await db.from(currentTable).delete().in("id",batch);
+  if(error){failures.push(error.message);break;}
+  deleted+=batch.length;
+  status.textContent=`Eliminando artículos ausentes del Excel: ${deleted} de ${idsToDelete.length}…`;
+ }
+ await load();
+ if(failures.length){alert(`Actualización parcial.\nActualizados: ${updated}\nEliminados: ${deleted}\nError al eliminar: ${failures.join("; ")}\nComprueba los permisos DELETE de Supabase.`);status.textContent="Sincronización parcial: revisa permisos.";}
+ else{alert(`Sincronización terminada.\nActualizados: ${updated}\nEliminados de Supabase: ${deleted}\nFilas omitidas: ${skipped}\n\nLa tarifa ahora coincide con el Excel. Las fotografías de los artículos conservados se han mantenido.`);status.textContent=`Sincronización finalizada: ${updated} actualizados y ${deleted} eliminados.`;}
+}catch(error){status.textContent="Error en la importación.";alert("No se ha podido sincronizar el Excel:\n"+(error.message||error));}
+finally{button.disabled=false;input.value="";}
 }
 
 function cleanStorageName(name){
