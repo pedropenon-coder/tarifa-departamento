@@ -179,6 +179,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div class="actions">
 <input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
 <button id="loadStoragePhotosBtn" type="button">Mostrar fotos de Supabase</button>
+<button id="findDuplicatePhotosBtn" class="secondary" type="button">Buscar fotos idénticas</button>
 <button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas con el ID</button>
 <button id="selectAllStoragePhotosBtn" class="secondary" type="button">Marcar todas</button>
 <button id="clearStorageSelectionBtn" class="secondary" type="button">Desmarcar todas</button>
@@ -187,6 +188,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 </div>
 <h3 style="margin:22px 0 8px">Fotografías guardadas en Supabase</h3>
 <p class="sub">Puedes cambiar el nombre de cada archivo. Si está asignado a un artículo, también se actualizará su ruta en la tarifa.</p>
+<div id="duplicatePhotoResults" style="margin-top:14px"></div>
 <div id="storagePhotoGallery" class="cards" style="margin-top:14px"></div>
 <h3 style="margin:26px 0 8px">Subir fotografías nuevas</h3>
 <p class="sub">Selecciona una carpeta o varias imágenes, elige el artículo correspondiente y pulsa «Asignar y subir».</p>
@@ -803,6 +805,58 @@ async function loadStoragePhotos(){
   finally{button.disabled=false;}
 }
 
+// Busca duplicados reales comparando el contenido binario (SHA-256), no solo el nombre.
+async function findIdenticalStoragePhotos(){
+  if(!isAdmin){alert("Solo el administrador puede comprobar fotografías.");return;}
+  const button=$("findDuplicatePhotosBtn"), results=$("duplicatePhotoResults"), status=$("photoStatus");
+  if(!window.crypto?.subtle){alert("Este navegador no permite calcular la huella SHA-256. Usa una versión actualizada de Chrome o Edge.");return;}
+  button.disabled=true; results.innerHTML="";
+  try{
+    if(!storagePhotoItems.length){status.textContent="Cargando el listado de fotos…";storagePhotoItems=await listStorageImages();}
+    if(!storagePhotoItems.length){results.innerHTML='<p class="status">No hay fotografías para comprobar.</p>';return;}
+    const groups=new Map(); let checked=0, failed=[];
+    for(const photo of storagePhotoItems){
+      status.textContent=`Comparando imágenes ${checked+1} de ${storagePhotoItems.length}…`;
+      try{
+        const url=db.storage.from(BUCKET).getPublicUrl(photo.path).data.publicUrl;
+        const response=await fetch(url,{cache:"no-store"});
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const bytes=await response.arrayBuffer();
+        const digest=await crypto.subtle.digest("SHA-256",bytes);
+        const hash=Array.from(new Uint8Array(digest)).map(b=>b.toString(16).padStart(2,"0")).join("");
+        if(!groups.has(hash))groups.set(hash,[]);
+        groups.get(hash).push(photo);
+      }catch(error){failed.push(`${photo.path}: ${error.message||error}`);}
+      checked++;
+    }
+    const duplicates=Array.from(groups.values()).filter(group=>group.length>1);
+    if(!duplicates.length){results.innerHTML='<p class="status">No se han encontrado imágenes idénticas entre las fotos que se pudieron comprobar.</p>';}
+    else{
+      let html=`<div class="panel" style="margin:12px 0"><h3>Copias idénticas encontradas: ${duplicates.length} grupos</h3><p class="sub">La comparación se ha realizado con SHA-256 del contenido de cada archivo. En cada grupo se deja la primera copia sin marcar. Marca solo los archivos que quieras borrar; la eliminación no es automática.</p>`;
+      duplicates.forEach((group,g)=>{
+        html+=`<div style="border-top:1px solid var(--line);padding:12px 0"><strong>Grupo ${g+1} · ${group.length} copias idénticas</strong><div class="cards" style="margin-top:10px">`;
+        group.forEach((photo,i)=>{
+          const url=db.storage.from(BUCKET).getPublicUrl(photo.path).data.publicUrl;
+          const checked=selectedStoragePhotoPaths.has(photo.path)?"checked":"";
+          html+=`<article class="storage-photo-card"><img src="${safe(url)}" alt="Vista previa" loading="lazy"><div class="filename"><strong>${safe(photo.name)}</strong></div><div class="path">${safe(photo.path)}</div><label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" ${checked} data-path="${safe(photo.path)}" onchange="toggleStoragePhotoPath(this.dataset.path,this.checked)" style="width:18px;height:18px"> ${i===0?"Conservar esta copia (recomendado)":"Marcar esta copia para eliminar"}</label></article>`;
+        });
+        html+="</div></div>";
+      });
+      html+="</div>";results.innerHTML=html;
+    }
+    const failedText=failed.length?` No se pudieron comprobar ${failed.length} archivos (posible bloqueo CORS o error de lectura).`:"";
+    status.textContent=`Comprobación terminada: ${checked-failed.length} fotos comprobadas, ${duplicates.length} grupos idénticos.${failedText}`;
+    if(failed.length)results.insertAdjacentHTML("beforeend",`<details style="margin:10px 0"><summary>No comprobadas (${failed.length})</summary><pre style="white-space:pre-wrap">${safe(failed.join("\n"))}</pre></details>`);
+    updateStoragePhotoSelection();
+  }catch(error){status.textContent="Error al buscar duplicados: "+(error.message||error);results.innerHTML='<p class="status">No se pudo completar la comparación.</p>';}
+  finally{button.disabled=false;}
+}
+
+window.toggleStoragePhotoPath=(path,checked)=>{
+  if(checked)selectedStoragePhotoPaths.add(path);else selectedStoragePhotoPaths.delete(path);
+  updateStoragePhotoSelection();
+};
+
 function renderStoragePhotos(){
   const gallery=$("storagePhotoGallery");
   gallery.innerHTML=storagePhotoItems.map((f,i)=>{
@@ -1139,6 +1193,7 @@ if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
 };
 $("renameAllPhotosBtn").onclick=renameAllExistingPhotos;
 $("loadStoragePhotosBtn").onclick=loadStoragePhotos;
+$("findDuplicatePhotosBtn").onclick=findIdenticalStoragePhotos;
 $("selectAllStoragePhotosBtn").onclick=selectAllStoragePhotos;
 $("clearStorageSelectionBtn").onclick=clearStoragePhotoSelection;
 $("deleteSelectedStoragePhotosBtn").onclick=deleteSelectedStoragePhotos;
