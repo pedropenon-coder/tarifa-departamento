@@ -6,6 +6,7 @@
 <title>Tarifas del departamento</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 
 <style>
 :root{--ink:#17243a;--muted:#69778d;--line:#e4e9f0;--blue:#2457d6;--bg:#f4f6fa}
@@ -179,6 +180,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <div class="actions">
 <input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
 <button id="loadStoragePhotosBtn" type="button">Mostrar fotos de Supabase</button>
+<button id="downloadStoragePhotosBtn" class="secondary" type="button">Descargar todas a fotos_Tarifa_GS</button>
 <button id="findDuplicatePhotosBtn" class="secondary" type="button">Buscar fotos idénticas</button>
 <button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas con el ID</button>
 <button id="selectAllStoragePhotosBtn" class="secondary" type="button">Marcar todas</button>
@@ -788,6 +790,45 @@ async function listStorageImages(folder="", collected=[]){
   return collected;
 }
 
+async function downloadAllStoragePhotos(){
+  if(!isAdmin){alert("Solo el administrador puede descargar fotografías.");return;}
+  const button=$("downloadStoragePhotosBtn"), status=$("photoStatus");
+  if(!window.JSZip){alert("No se ha podido cargar el módulo de descarga. Recarga la página e inténtalo de nuevo.");return;}
+  button.disabled=true;
+  try{
+    status.textContent="Preparando listado de fotografías de Supabase…";
+    const photos=await listStorageImages();
+    if(!photos.length){status.textContent="No hay fotografías para descargar.";return;}
+    const zip=new JSZip(), used=new Set(); let ok=0, failed=[];
+    for(let i=0;i<photos.length;i++){
+      const photo=photos[i]; status.textContent=`Descargando ${i+1} de ${photos.length}: ${photo.name}`;
+      try{
+        const {data}=db.storage.from(BUCKET).getPublicUrl(photo.path);
+        const response=await fetch(data.publicUrl);
+        if(!response.ok)throw new Error("HTTP "+response.status);
+        const blob=await response.blob();
+        let filename=photo.name;
+        if(used.has(filename.toLowerCase())){
+          const prefix=cleanStorageName(photo.path.slice(0,photo.path.lastIndexOf("/"))||"raiz").replace(/[.]/g,"_");
+          filename=prefix+"__"+photo.name;
+        }
+        let candidate=filename,n=2;
+        while(used.has(candidate.toLowerCase())){const dot=filename.lastIndexOf(".");candidate=(dot>0?filename.slice(0,dot):filename)+"_"+n+++(dot>0?filename.slice(dot):"");}
+        used.add(candidate.toLowerCase()); zip.file(candidate,blob); ok++;
+      }catch(e){failed.push(photo.path+" ("+(e.message||e)+")");}
+    }
+    if(!ok){status.textContent="No se pudo descargar ninguna foto. Comprueba el acceso público al bucket.";return;}
+    status.textContent=`Creando ZIP con ${ok} fotografías…`;
+    const content=await zip.generateAsync({type:"blob"});
+    const url=URL.createObjectURL(content), a=document.createElement("a");
+    a.href=url; a.download="fotos_Tarifa_GS.zip"; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),60000);
+    status.textContent=`Descarga preparada: ${ok} fotografías. ${failed.length?failed.length+" no se pudieron descargar; consulta los errores en la consola.":"Todas descargadas correctamente."}`;
+    if(failed.length)console.warn("Fotos no descargadas:",failed);
+  }catch(error){status.textContent="Error al preparar la descarga: "+(error.message||error);}
+  finally{button.disabled=false;}
+}
+
 async function loadStoragePhotos(){
   if(!isAdmin){alert("Solo el administrador puede gestionar fotografías.");return;}
   const button=$("loadStoragePhotosBtn"), gallery=$("storagePhotoGallery"), status=$("photoStatus");
@@ -1193,6 +1234,7 @@ if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
 };
 $("renameAllPhotosBtn").onclick=renameAllExistingPhotos;
 $("loadStoragePhotosBtn").onclick=loadStoragePhotos;
+$("downloadStoragePhotosBtn").onclick=downloadAllStoragePhotos;
 $("findDuplicatePhotosBtn").onclick=findIdenticalStoragePhotos;
 $("selectAllStoragePhotosBtn").onclick=selectAllStoragePhotos;
 $("clearStorageSelectionBtn").onclick=clearStoragePhotoSelection;
