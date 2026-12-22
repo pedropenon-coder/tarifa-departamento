@@ -1111,10 +1111,10 @@ async function renderPhotoGallery(){
    const preview=URL.createObjectURL(file);
    window.photoSelections[index]=new Set();
    const choices=all.map(r=>{
-    const desc=r.descripci_n??r.descripcion??r.descripcion_articulo??r.nombre??"Sin descripción";
-    return `<label><input type="checkbox" value="${safe(r._table+"|"+r.id)}" onchange="togglePhotoArticle(${index},this)"><span>${r._table==="tarifa_articulos"?"GENERAL":"A MEDIDA"} · ID: ${safe(r.id)} · IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(desc)}</span></label>`;
+    const desc=photoArticleDescription(r);
+    return `<label><input type="checkbox" value="${safe(r._table+"|"+r.id)}" onchange="togglePhotoArticle(${index},this)"><span>${safe(desc)}</span></label>`;
    }).join("");
-   return `<article class="photo-tool-card" data-photo-index="${index}"><img src="${preview}" alt="Vista previa" loading="lazy"><div class="filename">${safe(file.name)}</div><label>Artículos a los que pertenece</label><input class="photo-article-search" placeholder="Filtrar por ID, referencia o descripción" oninput="filterPhotoArticles(${index},this.value)"><details class="photo-multi"><summary id="photoSummary_${index}">Seleccionar artículos (0)</summary><div class="photo-multi-options" id="photoOptions_${index}">${choices||"<small class=\"sub\">No hay artículos disponibles.</small>"}</div></details><div class="actions"><button id="photoUpload_${index}" onclick="assignPhoto(${index})">Asignar y subir</button><span id="photoResult_${index}" class="status"></span></div></article>`;
+   return `<article class="photo-tool-card" data-photo-index="${index}"><img src="${preview}" alt="Vista previa" loading="lazy"><div class="filename">${safe(file.name)}</div><label>Artículos a los que pertenece</label><input class="photo-article-search" placeholder="Buscar por cualquier campo del artículo" oninput="filterPhotoArticles(${index},this.value)"><details class="photo-multi"><summary id="photoSummary_${index}">Seleccionar artículos (0)</summary><div class="photo-multi-options" id="photoOptions_${index}">${choices||"<small class=\"sub\">No hay artículos disponibles.</small>"}</div></details><div class="actions"><button id="photoUpload_${index}" onclick="assignPhoto(${index})">Asignar y subir</button><span id="photoResult_${index}" class="status"></span></div></article>`;
   }).join("");
   if(loadErrors.length)gallery.insertAdjacentHTML("beforeend",`<p class="status">Aviso: se muestran los artículos de ${currentTable}, pero no se pudo leer la otra tarifa: ${safe(loadErrors.join(" | "))}. Revisa el permiso SELECT de esa tabla.</p>`);
  }catch(error){gallery.innerHTML=`<p class="status">Error al cargar los artículos para asignar la foto: ${safe(error.message||error)}</p>`;}
@@ -1125,12 +1125,18 @@ window.togglePhotoArticle=(index,checkbox)=>{
  window.photoSelections[index]=selected;
  const summary=$("photoSummary_"+index);if(summary)summary.textContent=`Seleccionar artículos (${selected.size})`;
 };
+window.photoArticleDescription=(r)=>{
+ const fields=[r.descripci_n,r.descripcion,r.descripcion_articulo,r.description,r.nombre,r.name,r.denominacion];
+ const desc=fields.find(v=>v!==undefined&&v!==null&&String(v).trim()!=="");
+ return String(desc??"Sin descripción");
+};
 window.filterPhotoArticles=(index,term)=>{
  const container=$("photoOptions_"+index);if(!container)return;
- const q=String(term||"").toLocaleLowerCase("es");
+ const q=String(term||"").trim().toLocaleLowerCase("es");
  const selected=window.photoSelections[index]||new Set();
- const matches=window.photoArticleOptions.filter(r=>[r.id,r.ref_im,r.ref_lm,r.descripci_n,r.descripcion,r.descripcion_articulo,r.nombre,r.ean,r.familia].some(v=>String(v??"").toLocaleLowerCase("es").includes(q)));
- container.innerHTML=matches.map(r=>{const value=r._table+"|"+r.id;return `<label><input type="checkbox" value="${safe(value)}" ${selected.has(value)?"checked":""} onchange="togglePhotoArticle(${index},this)"><span>${r._table==="tarifa_articulos"?"GENERAL":"A MEDIDA"} · IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</span></label>`;}).join("")||"<small class=\"sub\">No hay artículos coincidentes.</small>";
+ // Busca en todos los campos del registro, no solo en ID y referencias.
+ const matches=window.photoArticleOptions.filter(r=>!q||Object.entries(r).some(([key,value])=>key!=="_table"&&value!==null&&value!==undefined&&String(value).toLocaleLowerCase("es").includes(q)));
+ container.innerHTML=matches.map(r=>{const value=r._table+"|"+r.id;return `<label><input type="checkbox" value="${safe(value)}" ${selected.has(value)?"checked":""} onchange="togglePhotoArticle(${index},this)"><span>${safe(photoArticleDescription(r))}</span></label>`;}).join("")||"<small class=\"sub\">No hay artículos coincidentes.</small>";
 };
 window.assignPhoto=async index=>{
  if(!isAdmin){alert("Solo el administrador puede asignar fotografías.");return;}
