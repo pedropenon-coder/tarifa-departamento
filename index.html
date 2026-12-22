@@ -1082,7 +1082,7 @@ return `<article class="photo-tool-card" data-photo-index="${index}">
 <div class="filename">${safe(file.name)}</div>
 <label>Artículo al que pertenece</label>
 <input class="photo-article-search" placeholder="Filtrar por referencia o descripción" oninput="filterPhotoArticles(${index},this.value)">
-<select id="photoArticle_${index}"><option value="">Selecciona un artículo…</option>${choices}</select>
+<select id="photoArticle_${index}" multiple size="7" aria-label="Selecciona uno o varios artículos">${choices}</select><small class="sub">Mantén Ctrl pulsado para elegir varios artículos, o Shift para seleccionar un intervalo.</small>
 <div class="actions"><button id="photoUpload_${index}" onclick="assignPhoto(${index})">Asignar y subir</button><span id="photoResult_${index}" class="status"></span></div>
 </article>`;
 }).join("");
@@ -1091,48 +1091,44 @@ return `<article class="photo-tool-card" data-photo-index="${index}">
 window.filterPhotoArticles=(index,term)=>{
 const select=$("photoArticle_"+index);
 const q=String(term||"").toLocaleLowerCase("es");
-const current=select.value;
+const selected=new Set(Array.from(select.selectedOptions).map(o=>String(o.value)));
 const matches=rows.filter(r=>[
  r.ref_im,r.ref_lm,r.descripci_n,r.ean,r.familia
 ].some(v=>String(v??"").toLocaleLowerCase("es").includes(q)));
-select.innerHTML='<option value="">Selecciona un artículo…</option>'+matches.map(r=>`<option value="${safe(r.id)}">IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
-if(matches.some(r=>String(r.id)===current))select.value=current;
+select.innerHTML=matches.map(r=>`<option value="${safe(r.id)}">IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</option>`).join("");
+Array.from(select.options).forEach(o=>{o.selected=selected.has(String(o.value));});
 };
 
 window.assignPhoto=async index=>{
 if(!isAdmin){alert("Solo el administrador puede asignar fotografías.");return;}
 const file=selectedPhotoFiles[index];
-const id=$("photoArticle_"+index).value;
+const select=$("photoArticle_"+index);
+const ids=Array.from(select.selectedOptions).map(o=>o.value).filter(Boolean);
 const button=$("photoUpload_"+index);
 const result=$("photoResult_"+index);
-if(!file||!id){result.textContent="Selecciona primero un artículo.";return;}
+if(!file||!ids.length){result.textContent="Selecciona uno o varios artículos (Ctrl + clic).";return;}
 if(!file.type.startsWith("image/")){result.textContent="El archivo no es una imagen.";return;}
 if(file.size>10*1024*1024){result.textContent="Máximo 10 MB por imagen.";return;}
-button.disabled=true;result.textContent="Subiendo…";
+button.disabled=true;result.textContent=`Subiendo a ${ids.length} artículo(s)…`;
 try{
 const {data:sessionData,error:sessionError}=await db.auth.getSession();
 if(sessionError)throw sessionError;
 if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL)throw new Error("Inicia sesión con la cuenta administradora.");
 const extension=(file.name.match(/\.[^.]+$/)||[""])[0].toLowerCase() || ".jpg";
-const path=`${currentTable}/${id}${extension}`;
-const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:false,contentType:file.type});
-if(upload.error)throw new Error("Error al subir a Supabase: "+upload.error.message);
-// Exigimos que Supabase devuelva el artículo actualizado: un UPDATE sin filas
-// puede parecer correcto cuando el ID no coincide o falta permiso de escritura.
-const update=await db.from(currentTable)
-  .update({imagen:null,imagen_storage_path:path})
-  .eq("id",id)
-  .select("id,ref_im,ref_lm,descripci_n,imagen_storage_path");
-if(update.error){
-  await db.storage.from(BUCKET).remove([path]);
-  throw new Error("La foto se ha subido, pero Supabase no ha podido asociarla: "+update.error.message);
+let done=0; const errors=[];
+for(const id of ids){
+ const path=`${currentTable}/${id}${extension}`;
+ const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:true,contentType:file.type});
+ if(upload.error){errors.push(`${id}: ${upload.error.message}`);continue;}
+ const update=await db.from(currentTable)
+   .update({imagen:null,imagen_storage_path:path})
+   .eq("id",id)
+   .select("id,ref_im,ref_lm,descripci_n,imagen_storage_path");
+ if(update.error){errors.push(`${id}: ${update.error.message}`);continue;}
+ if(!update.data||update.data.length!==1){errors.push(`${id}: no se pudo actualizar el artículo`);continue;}
+ done++;
 }
-if(!update.data||update.data.length!==1){
-  await db.storage.from(BUCKET).remove([path]);
-  throw new Error("No se ha modificado ningún artículo. Comprueba que has elegido la referencia correcta y que tu cuenta tiene permiso para modificar la tabla "+currentTable+".");
-}
-const assigned=update.data[0];
-result.textContent=`Asignada a IM ${assigned.ref_im||"—"} / LM ${assigned.ref_lm||"—"} ✓`;
+result.textContent=`Asignadas correctamente: ${done} de ${ids.length}.`+(errors.length?` Errores: ${errors.join(" | ")}`:"");
 await load();
 }catch(error){result.textContent=error.message||"No se pudo asignar la fotografía.";}
 finally{button.disabled=false;}
