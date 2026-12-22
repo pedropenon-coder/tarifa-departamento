@@ -1072,69 +1072,67 @@ async function renameAllExistingPhotos(){
 }
 
 window.photoSelections=window.photoSelections||{};
-function renderPhotoGallery(){
+window.photoArticleOptions=window.photoArticleOptions||[];
+async function renderPhotoGallery(){
 const gallery=$("photoGallery");
 if(!selectedPhotoFiles.length){gallery.innerHTML="";return;}
-const options=rows.slice().sort((a,b)=>String(a.descripci_n||"").localeCompare(String(b.descripci_n||""),"es"));
-gallery.innerHTML=selectedPhotoFiles.map((file,index)=>{
-const preview=URL.createObjectURL(file);
-window.photoSelections[index]=new Set();
-const choices=options.map(r=>`<label><input type="checkbox" value="${safe(r.id)}" onchange="togglePhotoArticle(${index},this)"><span>IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</span></label>`).join("");
-return `<article class="photo-tool-card" data-photo-index="${index}">
-<img src="${preview}" alt="Vista previa" loading="lazy">
-<div class="filename">${safe(file.name)}</div>
-<label>Artículos a los que pertenece</label>
-<input class="photo-article-search" placeholder="Filtrar por referencia o descripción" oninput="filterPhotoArticles(${index},this.value)">
-<details class="photo-multi"><summary id="photoSummary_${index}">Seleccionar artículos (0)</summary><div class="photo-multi-options" id="photoOptions_${index}">${choices}</div></details>
-<div class="actions"><button id="photoUpload_${index}" onclick="assignPhoto(${index})">Asignar y subir</button><span id="photoResult_${index}" class="status"></span></div>
-</article>`;
-}).join("");
+gallery.innerHTML='<p class="status">Cargando artículos de las dos tarifas…</p>';
+try{
+ const all=[];
+ for(const table of ["tarifa_articulos","tarifa_a_medida"]){
+  const {data,error}=await db.from(table).select("id,ref_im,ref_lm,descripci_n,ean,familia").order("descripci_n",{ascending:true}).limit(3000);
+  if(error)throw new Error(`No se pudieron cargar artículos de ${table}: ${error.message}`);
+  for(const r of (data||[]))all.push({...r,_table:table});
+ }
+ window.photoArticleOptions=all;
+ gallery.innerHTML=selectedPhotoFiles.map((file,index)=>{
+  const preview=URL.createObjectURL(file);
+  window.photoSelections[index]=new Set();
+  const choices=all.map(r=>`<label><input type="checkbox" value="${safe(r._table+"|"+r.id)}" onchange="togglePhotoArticle(${index},this)"><span>${r._table==="tarifa_articulos"?"GENERAL":"A MEDIDA"} · IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</span></label>`).join("");
+  return `<article class="photo-tool-card" data-photo-index="${index}"><img src="${preview}" alt="Vista previa" loading="lazy"><div class="filename">${safe(file.name)}</div><label>Artículos a los que pertenece</label><input class="photo-article-search" placeholder="Filtrar por referencia o descripción" oninput="filterPhotoArticles(${index},this.value)"><details class="photo-multi"><summary id="photoSummary_${index}">Seleccionar artículos (0)</summary><div class="photo-multi-options" id="photoOptions_${index}">${choices||"<small class=\"sub\">No hay artículos disponibles.</small>"}</div></details><div class="actions"><button id="photoUpload_${index}" onclick="assignPhoto(${index})">Asignar y subir</button><span id="photoResult_${index}" class="status"></span></div></article>`;
+ }).join("");
+}catch(error){gallery.innerHTML=`<p class="status">Error al cargar los artículos para asignar la foto: ${safe(error.message||error)}. Comprueba los permisos SELECT de las tablas tarifa_articulos y tarifa_a_medida.</p>`;}
 }
 window.togglePhotoArticle=(index,checkbox)=>{
-const selected=window.photoSelections[index]||new Set();
-if(checkbox.checked)selected.add(String(checkbox.value));else selected.delete(String(checkbox.value));
-window.photoSelections[index]=selected;
-const summary=$("photoSummary_"+index);if(summary)summary.textContent=`Seleccionar artículos (${selected.size})`;
+ const selected=window.photoSelections[index]||new Set();
+ if(checkbox.checked)selected.add(String(checkbox.value));else selected.delete(String(checkbox.value));
+ window.photoSelections[index]=selected;
+ const summary=$("photoSummary_"+index);if(summary)summary.textContent=`Seleccionar artículos (${selected.size})`;
 };
 window.filterPhotoArticles=(index,term)=>{
-const container=$("photoOptions_"+index);const q=String(term||"").toLocaleLowerCase("es");
-const selected=window.photoSelections[index]||new Set();
-const matches=rows.filter(r=>[r.ref_im,r.ref_lm,r.descripci_n,r.ean,r.familia].some(v=>String(v??"").toLocaleLowerCase("es").includes(q)));
-container.innerHTML=matches.map(r=>`<label><input type="checkbox" value="${safe(r.id)}" ${selected.has(String(r.id))?"checked":""} onchange="togglePhotoArticle(${index},this)"><span>IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</span></label>`).join("")||"<small class=\"sub\">No hay artículos coincidentes.</small>";
+ const container=$("photoOptions_"+index);if(!container)return;
+ const q=String(term||"").toLocaleLowerCase("es");
+ const selected=window.photoSelections[index]||new Set();
+ const matches=window.photoArticleOptions.filter(r=>[r.ref_im,r.ref_lm,r.descripci_n,r.ean,r.familia].some(v=>String(v??"").toLocaleLowerCase("es").includes(q)));
+ container.innerHTML=matches.map(r=>{const value=r._table+"|"+r.id;return `<label><input type="checkbox" value="${safe(value)}" ${selected.has(value)?"checked":""} onchange="togglePhotoArticle(${index},this)"><span>${r._table==="tarifa_articulos"?"GENERAL":"A MEDIDA"} · IM: ${safe(r.ref_im||"—")} · LM: ${safe(r.ref_lm||"—")} · ${safe(r.descripci_n||"Sin descripción")}</span></label>`;}).join("")||"<small class=\"sub\">No hay artículos coincidentes.</small>";
 };
-
 window.assignPhoto=async index=>{
-if(!isAdmin){alert("Solo el administrador puede asignar fotografías.");return;}
-const file=selectedPhotoFiles[index];
-const ids=Array.from(window.photoSelections[index]||[]);
-const button=$("photoUpload_"+index);
-const result=$("photoResult_"+index);
-if(!file||!ids.length){result.textContent="Marca uno o varios artículos en el desplegable.";return;}
-if(!file.type.startsWith("image/")){result.textContent="El archivo no es una imagen.";return;}
-if(file.size>10*1024*1024){result.textContent="Máximo 10 MB por imagen.";return;}
-button.disabled=true;result.textContent=`Subiendo a ${ids.length} artículo(s)…`;
-try{
-const {data:sessionData,error:sessionError}=await db.auth.getSession();
-if(sessionError)throw sessionError;
-if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL)throw new Error("Inicia sesión con la cuenta administradora.");
-const extension=(file.name.match(/\.[^.]+$/)||[""])[0].toLowerCase() || ".jpg";
-let done=0; const errors=[];
-for(const id of ids){
- const path=`${currentTable}/${id}${extension}`;
- const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:true,contentType:file.type});
- if(upload.error){errors.push(`${id}: ${upload.error.message}`);continue;}
- const update=await db.from(currentTable)
-   .update({imagen:null,imagen_storage_path:path})
-   .eq("id",id)
-   .select("id,ref_im,ref_lm,descripci_n,imagen_storage_path");
- if(update.error){errors.push(`${id}: ${update.error.message}`);continue;}
- if(!update.data||update.data.length!==1){errors.push(`${id}: no se pudo actualizar el artículo`);continue;}
- done++;
-}
-result.textContent=`Asignadas correctamente: ${done} de ${ids.length}.`+(errors.length?` Errores: ${errors.join(" | ")}`:"");
-await load();
-}catch(error){result.textContent=error.message||"No se pudo asignar la fotografía.";}
-finally{button.disabled=false;}
+ if(!isAdmin){alert("Solo el administrador puede asignar fotografías.");return;}
+ const file=selectedPhotoFiles[index];
+ const selections=Array.from(window.photoSelections[index]||[]).map(v=>{const p=v.split("|");return {table:p[0],id:p.slice(1).join("|")};});
+ const button=$("photoUpload_"+index),result=$("photoResult_"+index);
+ if(!file||!selections.length){result.textContent="Marca uno o varios artículos en el desplegable.";return;}
+ if(!file.type.startsWith("image/")){result.textContent="El archivo no es una imagen.";return;}
+ if(file.size>10*1024*1024){result.textContent="Máximo 10 MB por imagen.";return;}
+ button.disabled=true;result.textContent=`Subiendo a ${selections.length} artículo(s)…`;
+ try{
+  const {data:sessionData,error:sessionError}=await db.auth.getSession();
+  if(sessionError)throw sessionError;
+  if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL)throw new Error("Inicia sesión con la cuenta administradora.");
+  const extension=(file.name.match(/\.[^.]+$/)||[""])[0].toLowerCase()||".jpg";
+  let done=0;const errors=[];
+  for(const item of selections){
+   const path=`${item.table}/${item.id}${extension}`;
+   const upload=await db.storage.from(BUCKET).upload(path,file,{cacheControl:"3600",upsert:true,contentType:file.type});
+   if(upload.error){errors.push(`${item.id}: ${upload.error.message}`);continue;}
+   const update=await db.from(item.table).update({imagen:null,imagen_storage_path:path}).eq("id",item.id).select("id");
+   if(update.error||!update.data||update.data.length!==1){errors.push(`${item.id}: ${update.error?.message||"no se pudo actualizar el artículo"}`);continue;}
+   done++;
+  }
+  result.textContent=`Asignadas correctamente: ${done} de ${selections.length}.`+(errors.length?` Errores: ${errors.join(" | ")}`:"");
+  await load();
+ }catch(error){result.textContent=error.message||"No se pudo asignar la fotografía.";}
+ finally{button.disabled=false;}
 };
 
 async function showSession(session){
