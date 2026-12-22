@@ -180,7 +180,9 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
 <button id="loadStoragePhotosBtn" type="button">Mostrar fotos de Supabase</button>
 <button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas con el ID</button>
-<button id="deleteAllStoragePhotosBtn" type="button" style="background:#b42318;color:#fff">Eliminar fotos de todas las carpetas</button>
+<button id="selectAllStoragePhotosBtn" class="secondary" type="button">Marcar todas</button>
+<button id="clearStorageSelectionBtn" class="secondary" type="button">Desmarcar todas</button>
+<button id="deleteSelectedStoragePhotosBtn" type="button" style="background:#b42318;color:#fff" disabled>Eliminar marcadas (0)</button>
 <span id="photoStatus" class="status">Las fotos existentes se mostrarán al pulsar «Mostrar fotos de Supabase».</span>
 </div>
 <h3 style="margin:22px 0 8px">Fotografías guardadas en Supabase</h3>
@@ -264,6 +266,8 @@ let editing=null;
 let isAdmin=false;
 let selectedPhotoFiles=[];
 let selectedArticleIds=new Set();
+let storagePhotoItems=[];
+let selectedStoragePhotoPaths=new Set();
 
 const $=id=>document.getElementById(id);
 
@@ -787,76 +791,107 @@ async function loadStoragePhotos(){
   const button=$("loadStoragePhotosBtn"), gallery=$("storagePhotoGallery"), status=$("photoStatus");
   button.disabled=true; status.textContent="Buscando fotografías en Supabase…";
   gallery.innerHTML="";
+  selectedStoragePhotoPaths.clear();
+  storagePhotoItems=[];
+  updateStoragePhotoSelection();
   try{
-    const files=await listStorageImages();
-    if(!files.length){gallery.innerHTML='<p class="status">No se han encontrado fotografías en el bucket.</p>';status.textContent="No hay fotografías en Storage.";return;}
-    gallery.innerHTML=files.map((f,i)=>{
-      const url=db.storage.from(BUCKET).getPublicUrl(f.path).data.publicUrl;
-      const base=f.name.replace(/\.[^.]+$/,"");
-      const ext=(f.name.match(/\.[^.]+$/)||[""])[0];
-      return `<article class="storage-photo-card">
-        <img src="${safe(url)}" alt="${safe(f.name)}" loading="lazy" onerror="this.alt='No se pudo cargar la vista previa'">
-        <div class="filename"><strong>${safe(f.name)}</strong></div>
-        <div class="path">${safe(f.path)}</div>
-        <label>Nuevo nombre (sin extensión)</label>
-        <input id="storageRename_${i}" value="${safe(base)}" maxlength="120">
-        <div class="actions"><button type="button" id="storageRenameBtn_${i}" onclick="renameStoragePhoto(${i})">Guardar nombre</button><span id="storageRenameMsg_${i}" class="status"></span></div>
-        <input type="hidden" id="storagePath_${i}" value="${safe(f.path)}">
-        <input type="hidden" id="storageExt_${i}" value="${safe(ext)}">
-      </article>`;
-    }).join("");
-    status.textContent=`${files.length} fotografías encontradas en Supabase.`;
+    storagePhotoItems=await listStorageImages();
+    if(!storagePhotoItems.length){gallery.innerHTML='<p class="status">No se han encontrado fotografías en el bucket.</p>';status.textContent="No hay fotografías en Storage.";return;}
+    renderStoragePhotos();
+    status.textContent=`${storagePhotoItems.length} fotografías encontradas en Supabase. Marca las que quieras eliminar.`;
   }catch(error){status.textContent=error.message||String(error);gallery.innerHTML='<p class="status">No se pudo cargar el listado. Comprueba los permisos de lectura de Storage.</p>';}
   finally{button.disabled=false;}
 }
 
-async function deleteAllStoragePhotos(){
+function renderStoragePhotos(){
+  const gallery=$("storagePhotoGallery");
+  gallery.innerHTML=storagePhotoItems.map((f,i)=>{
+    const url=db.storage.from(BUCKET).getPublicUrl(f.path).data.publicUrl;
+    const base=f.name.replace(/\.[^.]+$/,"");
+    const ext=(f.name.match(/\.[^.]+$/)||[""])[0];
+    const checked=selectedStoragePhotoPaths.has(f.path)?"checked":"";
+    return `<article class="storage-photo-card">
+      <label style="display:flex;align-items:center;gap:8px;font-weight:700;margin-bottom:8px">
+        <input type="checkbox" ${checked} onchange="toggleStoragePhoto(${i},this.checked)" style="width:18px;height:18px">
+        Marcar para eliminar
+      </label>
+      <img src="${safe(url)}" alt="${safe(f.name)}" loading="lazy" onerror="this.alt='No se pudo cargar la vista previa'">
+      <div class="filename"><strong>${safe(f.name)}</strong></div>
+      <div class="path">${safe(f.path)}</div>
+      <label>Nuevo nombre (sin extensión)</label>
+      <input id="storageRename_${i}" value="${safe(base)}" maxlength="120">
+      <div class="actions"><button type="button" id="storageRenameBtn_${i}" onclick="renameStoragePhoto(${i})">Guardar nombre</button><span id="storageRenameMsg_${i}" class="status"></span></div>
+      <input type="hidden" id="storagePath_${i}" value="${safe(f.path)}">
+      <input type="hidden" id="storageExt_${i}" value="${safe(ext)}">
+    </article>`;
+  }).join("");
+  updateStoragePhotoSelection();
+}
+
+window.toggleStoragePhoto=(index,checked)=>{
+  const item=storagePhotoItems[index];
+  if(!item)return;
+  if(checked)selectedStoragePhotoPaths.add(item.path);
+  else selectedStoragePhotoPaths.delete(item.path);
+  updateStoragePhotoSelection();
+};
+
+function updateStoragePhotoSelection(){
+  const count=selectedStoragePhotoPaths.size;
+  const button=$("deleteSelectedStoragePhotosBtn");
+  if(button){button.textContent=`Eliminar marcadas (${count})`;button.disabled=count===0;}
+  const status=$("photoStatus");
+  if(status && storagePhotoItems.length)status.textContent=`${storagePhotoItems.length} fotografías listadas · ${count} marcadas para eliminar.`;
+}
+
+function selectAllStoragePhotos(){
+  storagePhotoItems.forEach(f=>selectedStoragePhotoPaths.add(f.path));
+  renderStoragePhotos();
+}
+
+function clearStoragePhotoSelection(){
+  selectedStoragePhotoPaths.clear();
+  renderStoragePhotos();
+}
+
+async function deleteSelectedStoragePhotos(){
   if(!isAdmin){alert("Solo el administrador puede eliminar fotografías.");return;}
-  const button=$("deleteAllStoragePhotosBtn"), status=$("photoStatus");
+  const button=$("deleteSelectedStoragePhotosBtn"), status=$("photoStatus");
   const {data:sessionData,error:sessionError}=await db.auth.getSession();
   if(sessionError){alert(sessionError.message);return;}
   if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL){
     alert("Inicia sesión con la cuenta administradora.");return;
   }
-  button.disabled=true;
-  try{
-    status.textContent="Contando fotografías en todas las carpetas…";
-    const files=await listStorageImages();
-    if(!files.length){status.textContent="No hay fotografías que eliminar.";alert("No se han encontrado fotografías en el bucket.");return;}
-    const paths=files.map(f=>f.path);
-    const preview=paths.slice(0,8).join("\n")+(paths.length>8?`\n… y ${paths.length-8} más`:"");
-    if(!confirm(`ATENCIÓN: se eliminarán PERMANENTEMENTE ${paths.length} fotografías de todas las carpetas del bucket ${BUCKET}.\n\nTambién se borrará la asignación de esas fotos en las dos tarifas. No se eliminarán artículos ni imágenes externas de SharePoint.\n\nPrimeros archivos:\n${preview}\n\n¿Quieres continuar?`))return;
-    const typed=prompt(`Para confirmar el borrado definitivo de ${paths.length} fotografías, escribe exactamente: BORRAR FOTOS`);
-    if(typed!=="BORRAR FOTOS"){status.textContent="Operación cancelada. No se ha eliminado ninguna fotografía.";return;}
+  const paths=Array.from(selectedStoragePhotoPaths);
+  if(!paths.length){alert("Primero marca las fotografías que quieres eliminar.");return;}
+  const preview=paths.slice(0,8).join("\n")+(paths.length>8?`\n… y ${paths.length-8} más`:"");
+  if(!confirm(`Vas a eliminar PERMANENTEMENTE ${paths.length} fotografías marcadas de Supabase.\n\nSe quitará su asignación en las tarifas. NO se eliminarán artículos ni imágenes externas de SharePoint.\n\nArchivos seleccionados:\n${preview}\n\n¿Continuar?`))return;
 
-    // Primero quitamos las rutas de los artículos para evitar que queden imágenes rotas.
-    let cleared=0;
-    for(const table of ["tarifa_articulos","tarifa_a_medida"]){
-      for(let i=0;i<paths.length;i+=100){
-        const chunk=paths.slice(i,i+100);
-        const result=await db.from(table).update({imagen_storage_path:null}).in("imagen_storage_path",chunk).select("id");
-        if(result.error)throw new Error(`No se pudieron limpiar las asignaciones de ${table}: ${result.error.message}. Se detuvo el borrado de archivos.`);
-        cleared+=(result.data||[]).length;
-      }
-    }
-    let deleted=0, failed=[];
+  button.disabled=true;
+  let deleted=0, cleared=0, failed=[];
+  try{
     for(let i=0;i<paths.length;i+=100){
       const chunk=paths.slice(i,i+100);
-      status.textContent=`Eliminando fotografías ${Math.min(i+chunk.length,paths.length)} de ${paths.length}…`;
-      const result=await db.storage.from(BUCKET).remove(chunk);
-      if(result.error){failed.push({paths:chunk,error:result.error.message});continue;}
+      status.textContent=`Eliminando lote ${Math.floor(i/100)+1}…`;
+      const removal=await db.storage.from(BUCKET).remove(chunk);
+      if(removal.error){failed.push(`${chunk.length} fotos: ${removal.error.message}`);continue;}
       deleted+=chunk.length;
+      for(const table of ["tarifa_articulos","tarifa_a_medida"]){
+        const result=await db.from(table).update({imagen_storage_path:null}).in("imagen_storage_path",chunk).select("id");
+        if(result.error){failed.push(`Fotos borradas, pero no se pudieron limpiar las referencias en ${table}: ${result.error.message}`);}
+        else cleared+=(result.data||[]).length;
+      }
+      chunk.forEach(path=>selectedStoragePhotoPaths.delete(path));
     }
     await loadStoragePhotos();
     await load();
-    const message=`Proceso terminado.\nFotografías eliminadas: ${deleted} de ${paths.length}.\nAsignaciones retiradas: ${cleared}.\nLotes con error: ${failed.length}.`;
-    status.textContent=message.replace(/\n/g," ");
-    if(failed.length)alert(message+"\n\nErrores: "+failed.map(x=>x.error).join(" | "));
-    else alert(message);
+    const message=`Proceso terminado. Fotos eliminadas: ${deleted} de ${paths.length}. Asignaciones retiradas: ${cleared}.`;
+    status.textContent=message+(failed.length?` Avisos: ${failed.length}.`:"");
+    alert(message+(failed.length?"\n\nAvisos:\n"+failed.join("\n"):""));
   }catch(error){
     status.textContent="Error: "+(error.message||error);
     alert("No se pudo completar la eliminación: "+(error.message||error));
-  }finally{button.disabled=false;}
+  }finally{button.disabled=selectedStoragePhotoPaths.size===0;}
 }
 
 window.renameStoragePhoto=async index=>{
@@ -1104,7 +1139,9 @@ if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
 };
 $("renameAllPhotosBtn").onclick=renameAllExistingPhotos;
 $("loadStoragePhotosBtn").onclick=loadStoragePhotos;
-$("deleteAllStoragePhotosBtn").onclick=deleteAllStoragePhotos;
+$("selectAllStoragePhotosBtn").onclick=selectAllStoragePhotos;
+$("clearStorageSelectionBtn").onclick=clearStoragePhotoSelection;
+$("deleteSelectedStoragePhotosBtn").onclick=deleteSelectedStoragePhotos;
 $("photoFolder").addEventListener("change",event=>{
 selectedPhotoFiles=Array.from(event.target.files||[]).filter(f=>f.type.startsWith("image/"));
 $("photoStatus").textContent=`${selectedPhotoFiles.length} fotografías seleccionadas. Asigna cada una al artículo correcto.`;
