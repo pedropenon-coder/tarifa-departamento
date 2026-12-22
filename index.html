@@ -1,4 +1,3 @@
-```html
 <!doctype html>
 <html lang="es">
 <head>
@@ -181,6 +180,7 @@ TARIFA <span style="color:#2457d6">DEPARTAMENTO</span>
 <input id="photoFolder" type="file" accept="image/*" multiple webkitdirectory directory style="max-width:430px">
 <button id="loadStoragePhotosBtn" type="button">Mostrar fotos de Supabase</button>
 <button id="renameAllPhotosBtn" class="secondary hidden" type="button">Renombrar todas con el ID</button>
+<button id="deleteAllStoragePhotosBtn" type="button" style="background:#b42318;color:#fff">Eliminar fotos de todas las carpetas</button>
 <span id="photoStatus" class="status">Las fotos existentes se mostrarán al pulsar «Mostrar fotos de Supabase».</span>
 </div>
 <h3 style="margin:22px 0 8px">Fotografías guardadas en Supabase</h3>
@@ -810,6 +810,55 @@ async function loadStoragePhotos(){
   finally{button.disabled=false;}
 }
 
+async function deleteAllStoragePhotos(){
+  if(!isAdmin){alert("Solo el administrador puede eliminar fotografías.");return;}
+  const button=$("deleteAllStoragePhotosBtn"), status=$("photoStatus");
+  const {data:sessionData,error:sessionError}=await db.auth.getSession();
+  if(sessionError){alert(sessionError.message);return;}
+  if(!sessionData.session||(sessionData.session.user.email||"").toLowerCase()!==ADMIN_EMAIL){
+    alert("Inicia sesión con la cuenta administradora.");return;
+  }
+  button.disabled=true;
+  try{
+    status.textContent="Contando fotografías en todas las carpetas…";
+    const files=await listStorageImages();
+    if(!files.length){status.textContent="No hay fotografías que eliminar.";alert("No se han encontrado fotografías en el bucket.");return;}
+    const paths=files.map(f=>f.path);
+    const preview=paths.slice(0,8).join("\n")+(paths.length>8?`\n… y ${paths.length-8} más`:"");
+    if(!confirm(`ATENCIÓN: se eliminarán PERMANENTEMENTE ${paths.length} fotografías de todas las carpetas del bucket ${BUCKET}.\n\nTambién se borrará la asignación de esas fotos en las dos tarifas. No se eliminarán artículos ni imágenes externas de SharePoint.\n\nPrimeros archivos:\n${preview}\n\n¿Quieres continuar?`))return;
+    const typed=prompt(`Para confirmar el borrado definitivo de ${paths.length} fotografías, escribe exactamente: BORRAR FOTOS`);
+    if(typed!=="BORRAR FOTOS"){status.textContent="Operación cancelada. No se ha eliminado ninguna fotografía.";return;}
+
+    // Primero quitamos las rutas de los artículos para evitar que queden imágenes rotas.
+    let cleared=0;
+    for(const table of ["tarifa_articulos","tarifa_a_medida"]){
+      for(let i=0;i<paths.length;i+=100){
+        const chunk=paths.slice(i,i+100);
+        const result=await db.from(table).update({imagen_storage_path:null}).in("imagen_storage_path",chunk).select("id");
+        if(result.error)throw new Error(`No se pudieron limpiar las asignaciones de ${table}: ${result.error.message}. Se detuvo el borrado de archivos.`);
+        cleared+=(result.data||[]).length;
+      }
+    }
+    let deleted=0, failed=[];
+    for(let i=0;i<paths.length;i+=100){
+      const chunk=paths.slice(i,i+100);
+      status.textContent=`Eliminando fotografías ${Math.min(i+chunk.length,paths.length)} de ${paths.length}…`;
+      const result=await db.storage.from(BUCKET).remove(chunk);
+      if(result.error){failed.push({paths:chunk,error:result.error.message});continue;}
+      deleted+=chunk.length;
+    }
+    await loadStoragePhotos();
+    await load();
+    const message=`Proceso terminado.\nFotografías eliminadas: ${deleted} de ${paths.length}.\nAsignaciones retiradas: ${cleared}.\nLotes con error: ${failed.length}.`;
+    status.textContent=message.replace(/\n/g," ");
+    if(failed.length)alert(message+"\n\nErrores: "+failed.map(x=>x.error).join(" | "));
+    else alert(message);
+  }catch(error){
+    status.textContent="Error: "+(error.message||error);
+    alert("No se pudo completar la eliminación: "+(error.message||error));
+  }finally{button.disabled=false;}
+}
+
 window.renameStoragePhoto=async index=>{
   if(!isAdmin){alert("Solo el administrador puede renombrar fotografías.");return;}
   const button=$("storageRenameBtn_"+index), msg=$("storageRenameMsg_"+index);
@@ -1055,6 +1104,7 @@ if(!$("photoManager").classList.contains("hidden"))$("photoFolder").focus();
 };
 $("renameAllPhotosBtn").onclick=renameAllExistingPhotos;
 $("loadStoragePhotosBtn").onclick=loadStoragePhotos;
+$("deleteAllStoragePhotosBtn").onclick=deleteAllStoragePhotos;
 $("photoFolder").addEventListener("change",event=>{
 selectedPhotoFiles=Array.from(event.target.files||[]).filter(f=>f.type.startsWith("image/"));
 $("photoStatus").textContent=`${selectedPhotoFiles.length} fotografías seleccionadas. Asigna cada una al artículo correcto.`;
