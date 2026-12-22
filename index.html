@@ -717,12 +717,20 @@ if(!file)return;
 
 const input=$("excelFile");
 const button=$("importExcelBtn");
+let status=$("excelImportStatus");
+if(!status){
+ status=document.createElement("span");
+ status.id="excelImportStatus";
+ status.className="status";
+ button.insertAdjacentElement("afterend",status);
+}
 button.disabled=true;
+status.textContent="Leyendo Excel…";
 
 try{
-
 const buffer=await file.arrayBuffer();
-const workbook=XLSX.read(buffer,{type:"array"});
+const workbook=XLSX.read(buffer,{type:"array",cellDates:false});
+if(!workbook.SheetNames.length)throw new Error("El archivo no contiene ninguna hoja.");
 const sheet=workbook.Sheets[workbook.SheetNames[0]];
 const imported=XLSX.utils.sheet_to_json(sheet,{defval:null,raw:true});
 
@@ -733,31 +741,49 @@ throw new Error("No encuentro la columna id. Descarga primero la tarifa desde es
 
 const protectedFields=new Set(["id","imagen","imagen_storage_path","actualizado_en"]);
 const validIds=new Set(rows.map(r=>String(r.id)));
-let updated=0;
+const jobs=[];
 let skipped=0;
-
 for(const line of imported){
+ const id=String(line.id??"").trim();
+ if(!id||!validIds.has(id)){skipped++;continue;}
+ const changes={};
+ for(const [key,value] of Object.entries(line)){
+  if(protectedFields.has(key))continue;
+  if(!Object.prototype.hasOwnProperty.call(rows.find(r=>String(r.id)===id)||{},key))continue;
+  changes[key]=value===""?null:value;
+ }
+ if(!Object.keys(changes).length){skipped++;continue;}
+ jobs.push({id,changes});
+}
+if(!jobs.length)throw new Error("No hay filas válidas para actualizar. Comprueba que el Excel conserva la columna id y que corresponde a la tarifa abierta.");
 
-const id=String(line.id??"").trim();
-if(!id||!validIds.has(id)){skipped++;continue;}
-
-const changes={};
-for(const [key,value] of Object.entries(line)){
-if(protectedFields.has(key))continue;
-changes[key]=value===""?null:value;
+let updated=0;
+let failures=[];
+const concurrency=8;
+for(let i=0;i<jobs.length;i+=concurrency){
+ const batch=jobs.slice(i,i+concurrency);
+ const results=await Promise.all(batch.map(async job=>{
+  const {error}=await db.from(currentTable).update(job.changes).eq("id",job.id);
+  return {id:job.id,error};
+ }));
+ for(const result of results){
+  if(result.error)failures.push(`ID ${result.id}: ${result.error.message}`);
+  else updated++;
+ }
+ status.textContent=`Actualizando Excel: ${Math.min(i+batch.length,jobs.length)} de ${jobs.length}…`;
 }
 
-if(!Object.keys(changes).length){skipped++;continue;}
-
-const {error}=await db.from(currentTable).update(changes).eq("id",id);
-if(error)throw new Error(`Error actualizando el artículo ID ${id}: ${error.message}`);
-updated++;
-}
-
+status.textContent="Actualizando listado…";
 await load();
-alert(`Importación terminada.\nArtículos actualizados: ${updated}\nFilas omitidas: ${skipped}\n\nLas fotografías y los identificadores se han conservado.`);
+if(failures.length){
+ alert(`Importación finalizada con incidencias.\nActualizados: ${updated}\nErrores: ${failures.length}\nFilas omitidas: ${skipped}\n\nPrimeros errores:\n${failures.slice(0,8).join("\n")}`);
+}else{
+ alert(`Importación terminada.\nArtículos actualizados: ${updated}\nFilas omitidas: ${skipped}\n\nLas fotografías y los identificadores se han conservado.`);
+}
+status.textContent=`Importación finalizada: ${updated} actualizados.`;
 
 }catch(error){
+status.textContent="Error en la importación.";
 alert("No se ha podido importar el Excel:\n"+(error.message||error));
 }finally{
 button.disabled=false;
