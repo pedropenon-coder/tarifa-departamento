@@ -726,33 +726,52 @@ try{
  if(rows.length>=3000)throw new Error("La aplicación solo ha cargado 3.000 artículos. No se puede sincronizar con seguridad hasta ampliar ese límite.");
  const protectedFields=new Set(["id","imagen","imagen_storage_path","actualizado_en"]);
  const existingById=new Map(rows.map(r=>[String(r.id),r]));
- const importedIds=new Set(),jobs=[];let skipped=0;
+ const importedIds=new Set(),jobs=[],newJobs=[];let skipped=0;
+ let nextId=rows.reduce((m,r)=>Math.max(m,Number(r.id)||0),0)+1;
+ const validFields=new Set(Object.keys(rows[0]||{}).filter(k=>!protectedFields.has(k)));
  for(const line of imported){
-  const id=String(line.id??"").trim();
-  if(!id){skipped++;continue;}
+  let rawId=String(line.id??"").trim();
+  let id=rawId;
+  if(!id){
+   while(existingById.has(String(nextId))||importedIds.has(String(nextId)))nextId++;
+   id=String(nextId++);
+  }
   if(importedIds.has(id))throw new Error(`El ID ${id} aparece más de una vez en el Excel. Corrige los duplicados antes de importar.`);
   importedIds.add(id);
-  if(!existingById.has(id))throw new Error(`El ID ${id} no pertenece a la tarifa abierta. No se ha modificado nada.`);
-  const original=existingById.get(id),changes={};
+  const changes={};
   for(const [key,value] of Object.entries(line)){
-   if(protectedFields.has(key)||!Object.prototype.hasOwnProperty.call(original,key))continue;
+   if(protectedFields.has(key)||!validFields.has(key))continue;
    changes[key]=value===""?null:value;
   }
-  if(Object.keys(changes).length)jobs.push({id,changes});else skipped++;
+  if(existingById.has(id)){
+   if(Object.keys(changes).length)jobs.push({id,changes});else skipped++;
+  }else{
+   // Una fila nueva puede dejar el ID vacío: la aplicación asigna el siguiente ID libre.
+   newJobs.push({id,changes});
+  }
  }
  const idsToDelete=rows.map(r=>String(r.id)).filter(id=>!importedIds.has(id));
- const ok=confirm(`SINCRONIZAR ${currentTariffName}\n\nArtículos en Excel: ${importedIds.size}\nArtículos que se actualizarán: ${jobs.length}\nArtículos que se ELIMINARÁN de Supabase: ${idsToDelete.length}\n\nLas fotografías de los artículos conservados no se modificarán.\n\n¿Confirmas la sincronización?`);
+ const ok=confirm(`SINCRONIZAR ${currentTariffName}\n\nFilas válidas en Excel: ${importedIds.size}\nArtículos que se actualizarán: ${jobs.length}\nArtículos NUEVOS que se añadirán: ${newJobs.length}\nArtículos que se ELIMINARÁN de Supabase: ${idsToDelete.length}\n\nLas fotografías de los artículos conservados no se modificarán. Las filas nuevas empezarán sin fotografía.\n\n¿Confirmas la sincronización?`);
  if(!ok){status.textContent="Importación cancelada.";return;}
- let updated=0;const failures=[];const concurrency=8;
+ let updated=0,inserted=0;const failures=[];const concurrency=8;
  for(let i=0;i<jobs.length;i+=concurrency){
   const batch=jobs.slice(i,i+concurrency);
   const results=await Promise.all(batch.map(async job=>{const {error}=await db.from(currentTable).update(job.changes).eq("id",job.id);return {id:job.id,error};}));
   for(const result of results){if(result.error)failures.push(`ID ${result.id}: ${result.error.message}`);else updated++;}
-  status.textContent=`Actualizando: ${Math.min(i+batch.length,jobs.length)} de ${jobs.length}…`;
+  status.textContent=`Actualizando artículos: ${Math.min(i+batch.length,jobs.length)} de ${jobs.length}…`;
+ }
+ if(!failures.length){
+  for(let i=0;i<newJobs.length;i+=100){
+   const batch=newJobs.slice(i,i+100).map(job=>({id:Number.isFinite(Number(job.id))?Number(job.id):job.id,...job.changes}));
+   const {error}=await db.from(currentTable).insert(batch);
+   if(error){failures.push(`No se pudieron añadir las filas nuevas (${i+1}-${i+batch.length}): ${error.message}`);break;}
+   inserted+=batch.length;
+   status.textContent=`Añadiendo artículos nuevos: ${inserted} de ${newJobs.length}…`;
+  }
  }
  if(failures.length){
   await load();
-  alert(`No se han eliminado artículos porque hubo errores al actualizar.\nActualizados: ${updated}\nErrores: ${failures.length}\n\n${failures.slice(0,8).join("\n")}`);
+  alert(`Sincronización incompleta. No se han eliminado artículos.\nActualizados: ${updated}\nNuevos añadidos: ${inserted}\nErrores: ${failures.length}\n\n${failures.slice(0,8).join("\n")}`);
   status.textContent="Sincronización incompleta: revisa los errores.";return;
  }
  let deleted=0;
@@ -764,8 +783,8 @@ try{
   status.textContent=`Eliminando artículos ausentes del Excel: ${deleted} de ${idsToDelete.length}…`;
  }
  await load();
- if(failures.length){alert(`Actualización parcial.\nActualizados: ${updated}\nEliminados: ${deleted}\nError al eliminar: ${failures.join("; ")}\nComprueba los permisos DELETE de Supabase.`);status.textContent="Sincronización parcial: revisa permisos.";}
- else{alert(`Sincronización terminada.\nActualizados: ${updated}\nEliminados de Supabase: ${deleted}\nFilas omitidas: ${skipped}\n\nLa tarifa ahora coincide con el Excel. Las fotografías de los artículos conservados se han mantenido.`);status.textContent=`Sincronización finalizada: ${updated} actualizados y ${deleted} eliminados.`;}
+ if(failures.length){alert(`Actualización parcial.\nActualizados: ${updated}\nNuevos añadidos: ${inserted}\nEliminados: ${deleted}\nError al eliminar: ${failures.join("; ")}\nComprueba los permisos DELETE de Supabase.`);status.textContent="Sincronización parcial: revisa permisos.";}
+ else{alert(`Sincronización terminada.\nActualizados: ${updated}\nNuevos añadidos: ${inserted}\nEliminados de Supabase: ${deleted}\nFilas vacías omitidas: ${skipped}\n\nLa tarifa ahora coincide con el Excel. Las fotografías de los artículos conservados se han mantenido.`);status.textContent=`Sincronización finalizada: ${updated} actualizados, ${inserted} nuevos y ${deleted} eliminados.`;}
 }catch(error){status.textContent="Error en la importación.";alert("No se ha podido sincronizar el Excel:\n"+(error.message||error));}
 finally{button.disabled=false;input.value="";}
 }
